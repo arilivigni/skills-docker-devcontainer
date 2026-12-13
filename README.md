@@ -23,6 +23,7 @@ export GH_TOKEN=...   # optional, for gh/git push
 Ports 3000, 5173 and 8080 are published to the host.
 
 ## Notes
+- Base image `mcr.microsoft.com/devcontainers/base:jammy` (same as skills/customize-your-github-copilot-experience), with Node LTS and Python via devcontainer features (installed in the Dockerfile for plain Docker).
 - `.devcontainer/setup.sh` mirrors `postCreateCommand`.
 - Not provided: prebuilds, automatic HTTPS port forwarding, Codespaces secrets. Publish the image to a registry (e.g. GHCR) for faster starts.
 - Copy `.devcontainer/` and `run.sh` into an exercise repo to use them.
