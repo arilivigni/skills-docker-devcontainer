@@ -1,0 +1,120 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { validOwner } from './resolver.mjs';
+
+export const lifecycleKeys = ['initializeCommand', 'onCreateCommand', 'updateContentCommand',
+  'postCreateCommand', 'postStartCommand', 'postAttachCommand'];
+
+export function trustedOwners(value = 'skills') {
+  const owners = value.split(/[,\s]+/).filter(Boolean);
+  if (owners.some(owner => !validOwner(owner))) throw new Error('SKILLS_TRUSTED_OWNERS must contain comma-separated GitHub owners.');
+  return owners.map(owner => owner.toLowerCase());
+}
+
+export function trustDecision(owner, { owners = ['skills'], consent = false, forwardToken = false } = {}) {
+  const trusted = owners.includes(owner.toLowerCase());
+  return { trusted, allowed: trusted || consent, forwardToken: trusted || forwardToken };
+}
+
+export function withinWorkspace(source, workspace) {
+  if (source.includes('${') && !source.startsWith('${localWorkspaceFolder}')) return false;
+  const expanded = source.replace('${localWorkspaceFolder}', workspace);
+  if (expanded.includes('${') || !path.isAbsolute(expanded)) return false;
+  const relative = path.relative(workspace, path.resolve(expanded));
+  if (relative.startsWith('..') || path.isAbsolute(relative)) return false;
+  // Resolve existing ancestors too: a not-yet-created path can hide behind a symlink.
+  let ancestor = path.resolve(expanded);
+  while (!fs.existsSync(ancestor) && ancestor !== path.dirname(ancestor)) ancestor = path.dirname(ancestor);
+  if (fs.existsSync(workspace)) {
+    const realRelative = path.relative(fs.realpathSync(workspace), fs.realpathSync(ancestor));
+    if (realRelative.startsWith('..') || path.isAbsolute(realRelative)) return false;
+  }
+  return true;
+}
+
+function checkMount(mount, workspace) {
+  const fields = typeof mount === 'string'
+    ? Object.fromEntries(mount.split(',').map(field => {
+      const equal = field.indexOf('=');
+      return equal < 0 ? [field, true] : [field.slice(0, equal), field.slice(equal + 1)];
+    })) : mount;
+  if (!fields || typeof fields !== 'object') throw new Error('Invalid mount.');
+  // Named volumes can be shared with other containers; do not silently grant access.
+  if (fields.type !== 'bind' || !withinWorkspace(fields.source || fields.src || '', workspace)) {
+    throw new Error('Untrusted configs may bind-mount only paths inside their workspace.');
+  }
+}
+
+function checkRunArgs(args, workspace) {
+  if (!Array.isArray(args) || args.some(arg => typeof arg !== 'string')) throw new Error('runArgs must be a string array.');
+  const values = new Set(['-p', '--publish', '--name', '--hostname', '--shm-size', '--memory', '--cpus']);
+  for (let i = 0; i < args.length; i++) {
+    const [flag, inline] = args[i].split(/=(.*)/s);
+    if (flag === '--init' || flag === '--rm') continue;
+    if (flag === '--mount') {
+      const value = inline ?? args[++i];
+      if (!value) throw new Error('--mount needs a value.');
+      checkMount(value, workspace);
+    } else if (flag === '-v' || flag === '--volume') {
+      const value = inline ?? args[++i];
+      if (!value) throw new Error(`${flag} needs a value.`);
+      checkMount({ type: 'bind', source: value.split(':')[0] }, workspace);
+    } else if (values.has(flag)) {
+      if (!(inline ?? args[++i])) throw new Error(`${flag} needs a value.`);
+    } else {
+      throw new Error(`Unsafe or unreviewed runArg for an untrusted owner: ${JSON.stringify(args[i])}.`);
+    }
+  }
+}
+
+export function applyPolicy(config, { trusted, workspace }) {
+  const result = structuredClone(config);
+  const warnings = [];
+  const privilegedFeatures = Object.keys(config.features || {}).filter(feature =>
+    /(?:docker-in-docker|docker-outside-of-docker|podman-in-podman)(?::|\/|$)/i.test(feature));
+  if (privilegedFeatures.length) warnings.push(`Privileged/socket-access Features: ${privilegedFeatures.join(', ')}`);
+  if (Object.hasOwn(result, 'initializeCommand')) {
+    if (trusted) warnings.push('initializeCommand runs ON THE HOST with your user privileges.');
+    else {
+      delete result.initializeCommand;
+      warnings.push('Removed initializeCommand: untrusted owners cannot run host initialization.');
+    }
+  }
+  if (!trusted) {
+    if (JSON.stringify(result).includes('${localEnv:')) throw new Error('Untrusted configs cannot interpolate host environment variables (${localEnv:...}).');
+    if (result.dockerComposeFile) throw new Error('Untrusted Compose configs are blocked: includes, host mounts and privileges cannot be safely validated by this launcher. Review the owner before adding it to SKILLS_TRUSTED_OWNERS.');
+    if (result.privileged || result.capAdd?.length || result.securityOpt?.length || privilegedFeatures.length) {
+      throw new Error(`Untrusted config requests elevated privileges${privilegedFeatures.length ? ` (${privilegedFeatures.join(', ')})` : ''}.`);
+    }
+    for (const mount of result.mounts || []) checkMount(mount, workspace);
+    if (result.workspaceMount) checkMount(result.workspaceMount, workspace);
+    checkRunArgs(result.runArgs || [], workspace);
+  }
+  return { config: result, warnings };
+}
+
+export function summary(config, repository, policy) {
+  const lines = [
+    `What will run: ${repository.slug}${repository.ref ? ` @ ${repository.ref}` : ''}`,
+    `Owner policy: ${policy.trusted ? 'trusted' : 'untrusted (restricted, explicit consent required)'}`,
+    `GH_TOKEN: ${policy.forwardToken ? 'forward only if available' : 'not forwarded'}`,
+    `Image: ${JSON.stringify(config.image || null)}`,
+    `Dockerfile/build: ${JSON.stringify(config.build || config.dockerFile || null)}`,
+    `Compose: ${JSON.stringify(config.dockerComposeFile || null)}; service: ${JSON.stringify(config.service || null)}`,
+    `Mounts: ${JSON.stringify(config.mounts || [])}`,
+    `Workspace mount: ${JSON.stringify(config.workspaceMount || 'workspace only (CLI default)')}`,
+    `runArgs: ${JSON.stringify(config.runArgs || [])}`,
+    `Ports: forwardPorts=${JSON.stringify(config.forwardPorts || [])}, appPort=${JSON.stringify(config.appPort || [])}`,
+    `Privileges: privileged=${Boolean(config.privileged)}, capAdd=${JSON.stringify(config.capAdd || [])}, securityOpt=${JSON.stringify(config.securityOpt || [])}`,
+    'Features (install scripts execute during the build):',
+  ];
+  for (const [feature, options] of Object.entries(config.features || {})) {
+    const registry = feature.startsWith('./') ? 'local workspace' : feature.split('/')[0];
+    lines.push(`  ${JSON.stringify(feature)} [registry: ${JSON.stringify(registry)}] ${JSON.stringify(options)}`);
+  }
+  for (const key of lifecycleKeys) if (config[key] !== undefined) {
+    lines.push(`${key}${key === 'initializeCommand' ? ' [HOST]' : ''}: ${JSON.stringify(config[key])}`);
+  }
+  lines.push('Images, Dockerfiles, Features and lifecycle scripts are executable code, not a sandbox.');
+  return lines.join('\n');
+}
