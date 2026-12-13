@@ -6,8 +6,26 @@ Each exercise (repos in the [skills org](https://github.com/skills) with the `sk
 
 The exercise's Actions workflows still run on GitHub, so push your work to your copy of the exercise as usual.
 
-## Usage
-Requires Docker, git and Node.js (`npx`). `gh` is optional.
+## Install and set up a container engine
+
+Choose **Docker** or **Podman**; you do not need both.
+
+| Option | Install and setup directions | Check the engine is running |
+| --- | --- | --- |
+| Docker Desktop, or Docker Engine on Linux | [Set up Docker](docs/container-engines.md#option-a-docker) | `docker info` |
+| Podman, with optional Podman Desktop GUI | [Set up Podman](docs/container-engines.md#option-b-podman-and-podman-desktop) | `podman info` |
+
+The [container engine guide](docs/container-engines.md) includes macOS, Windows,
+and Linux installation links, startup steps, test-container commands, Compose
+setup, licensing notes, and troubleshooting. Both routes also need Git, Node.js
+with `npx`, and Bash. GitHub CLI (`gh`) is optional for launching public exercises
+and required by `scripts/list-exercises.sh`.
+
+The current `launch.sh` uses Docker. For Podman, use the guide's
+[explicit Dev Containers CLI commands](docs/container-engines.md#run-an-exercise-with-either-engine).
+Podman setup is documented but has not yet been validated against the pilot exercises.
+
+## Usage with the Docker launcher
 
 ```bash
 scripts/list-exercises.sh                                   # find exercises
@@ -18,6 +36,8 @@ scripts/launch.sh <exercise> --no-shell                     # start without open
 The repo is cloned to `./exercises/<name>` (override with `--dir`). `GH_TOKEN` (or your `gh` login) is forwarded into the container.
 
 With VS Code you can instead open `exercises/<name>` and run **Dev Containers: Reopen in Container**.
+For Podman, first configure the extension's Docker Path as described in the
+[engine guide](docs/container-engines.md#optional-vs-code-setup).
 
 ## Exercise images (as of writing)
 | Image | Exercises |
