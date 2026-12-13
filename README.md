@@ -1,29 +1,34 @@
 # skills-docker-devcontainer
 
-Template showing how to run a GitHub Skills exercise environment without Codespaces.
-The Actions workflows that drive the exercise run on GitHub, so only the editing environment changes.
+Run a GitHub Skills exercise in a Codespace-like container without Codespaces.
 
-## Option 1: VS Code Dev Containers (closest to Codespaces)
-1. Install Docker and the "Dev Containers" extension.
-2. Clone your exercise repo (it contains `.devcontainer/`).
-3. Run **Dev Containers: Reopen in Container**.
+Each exercise (repos in the [skills org](https://github.com/skills) with the `skills-course` topic) ships its own `.devcontainer/` with a Docker image, optional features and lifecycle scripts (`postCreate`, `postStart`, ...). Instead of duplicating those, `scripts/launch.sh` clones the exercise and starts that exact devcontainer with the open-source [Dev Containers CLI](https://github.com/devcontainers/cli).
 
-## Option 2: Dev Containers CLI
+The exercise's Actions workflows still run on GitHub, so push your work to your copy of the exercise as usual.
+
+## Usage
+Requires Docker, git and Node.js (`npx`). `gh` is optional.
+
 ```bash
-npm i -g @devcontainers/cli
-devcontainer up --workspace-folder .
-devcontainer exec --workspace-folder . bash
+scripts/list-exercises.sh                                   # find exercises
+scripts/launch.sh build-applications-w-copilot-agent-mode   # skills/<name> template
+scripts/launch.sh my-user/my-exercise-copy                  # your copy of an exercise
+scripts/launch.sh <exercise> --no-shell                     # start without opening a shell
 ```
+The repo is cloned to `./exercises/<name>` (override with `--dir`). `GH_TOKEN` (or your `gh` login) is forwarded into the container.
 
-## Option 3: Plain Docker
-```bash
-export GH_TOKEN=...   # optional, for gh/git push
-./run.sh
-```
-Ports 3000, 5173 and 8080 are published to the host.
+With VS Code you can instead open `exercises/<name>` and run **Dev Containers: Reopen in Container**.
 
-## Notes
-- Base image `mcr.microsoft.com/devcontainers/base:jammy` (same as skills/customize-your-github-copilot-experience), with Node LTS and Python via devcontainer features (installed in the Dockerfile for plain Docker).
-- `.devcontainer/setup.sh` mirrors `postCreateCommand`.
-- Not provided: prebuilds, automatic HTTPS port forwarding, Codespaces secrets. Publish the image to a registry (e.g. GHCR) for faster starts.
-- Copy `.devcontainer/` and `run.sh` into an exercise repo to use them.
+## Exercise images (as of writing)
+| Image | Exercises |
+| --- | --- |
+| `devcontainers/base:jammy` | build-applications-w-copilot-agent-mode, customize-your-github-copilot-experience, copilot-code-review, reusable-workflows, ... |
+| `devcontainers/python:3.13` | getting-started-with-github-copilot, test-with-actions, ... |
+| `devcontainers/javascript-node:*` | create-ai-powered-actions, create-applications-with-the-copilot-cli, ... |
+| `devcontainers/universal:2` | write-javascript-actions, agent-orchestration-build-your-ai-dream-team (large image) |
+
+Roughly 20 of the ~39 exercises define a devcontainer; the rest are Actions/Markdown-only and need no environment.
+
+## Limitations
+- Codespaces-only variables and commands do not exist outside Codespaces (for example `${RepositoryName}` in `introduction-to-git`, or `gh cs ports ...` in `your-first-extension-for-github-copilot`).
+- No prebuilds or automatic HTTPS port forwarding; ports listed in `forwardPorts` are not published automatically.
