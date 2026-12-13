@@ -1,0 +1,122 @@
+#cloud-config
+# Template rendered by vm/multipass/up.sh, which replaces the two double-underscore
+# placeholders below before launch: the password (random, generated per run)
+# and the container engine (none | docker | podman).
+# Status: Unverified: not yet run end to end (see docs/vm.md).
+package_update: true
+
+chpasswd:
+  expire: false
+  users:
+    - name: ubuntu
+      password: "__PASSWORD__"
+      type: text
+
+packages:
+  - xfce4
+  - xfce4-terminal
+  - xrdp
+  - dbus-x11
+  - git
+  - curl
+  - ca-certificates
+
+write_files:
+  - path: /etc/copilot-vm.env
+    permissions: "0644"
+    content: |
+      CONTAINER_ENGINE=__CONTAINER_ENGINE__
+
+  - path: /usr/local/sbin/provision-copilot-vm.sh
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      # Runs once from cloud-init after the packages above are installed.
+      # Output: /var/log/cloud-init-output.log. Safe to re-run after fixing a failure.
+      set -euo pipefail
+      . /etc/copilot-vm.env
+      export DEBIAN_FRONTEND=noninteractive
+      DESKTOP_USER=ubuntu
+
+      configure_xrdp() {
+        cat > "/home/$DESKTOP_USER/.xsession" <<'XSESSION'
+      #!/bin/sh
+      exec startxfce4
+      XSESSION
+        chown "$DESKTOP_USER:$DESKTOP_USER" "/home/$DESKTOP_USER/.xsession"
+        chmod 0755 "/home/$DESKTOP_USER/.xsession"
+        if getent group ssl-cert >/dev/null; then usermod -aG ssl-cert xrdp; fi
+        systemctl enable xrdp
+        systemctl restart xrdp
+      }
+
+      install_copilot_app() {
+        local arch asset tmp
+        arch=$(dpkg --print-architecture)
+        case "$arch" in
+          arm64) asset=GitHub-Copilot-linux-arm64.deb ;;
+          amd64) asset=GitHub-Copilot-linux-x64.deb ;;
+          *) echo "unsupported architecture: $arch" >&2; return 1 ;;
+        esac
+        tmp=$(mktemp -d)
+        chmod 755 "$tmp"
+        curl -fL --retry 3 -o "$tmp/$asset" "https://github.com/github/app/releases/latest/download/$asset"
+        apt-get install -y "$tmp/$asset"
+        rm -rf "$tmp"
+      }
+
+      # Official GitHub CLI apt repository.
+      install_gh() {
+        install -d -m 755 /etc/apt/keyrings
+        curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+          -o /etc/apt/keyrings/githubcli-archive-keyring.gpg
+        chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg
+        echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+          > /etc/apt/sources.list.d/github-cli.list
+        apt-get update
+        apt-get install -y gh
+      }
+
+      # Sign-in happens in a browser. Best effort: on Ubuntu this package is backed by a snap.
+      install_browser() {
+        apt-get install -y firefox || echo "warning: no browser installed; install one yourself before signing in" >&2
+      }
+
+      # Docker Engine from Docker's official apt repository
+      # (https://docs.docker.com/engine/install/ubuntu/).
+      install_docker() {
+        install -m 0755 -d /etc/apt/keyrings
+        curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+        chmod a+r /etc/apt/keyrings/docker.asc
+        cat > /etc/apt/sources.list.d/docker.sources <<DOCKERSRC
+      Types: deb
+      URIs: https://download.docker.com/linux/ubuntu
+      Suites: $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}")
+      Components: stable
+      Architectures: $(dpkg --print-architecture)
+      Signed-By: /etc/apt/keyrings/docker.asc
+      DOCKERSRC
+        apt-get update
+        apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+        usermod -aG docker "$DESKTOP_USER"
+      }
+
+      # Podman from Ubuntu's own package.
+      install_podman() {
+        apt-get install -y podman
+      }
+
+      configure_xrdp
+      install_copilot_app
+      install_gh
+      install_browser
+      case "$CONTAINER_ENGINE" in
+        docker) install_docker ;;
+        podman) install_podman ;;
+        none) ;;
+        *) echo "unknown CONTAINER_ENGINE: $CONTAINER_ENGINE" >&2; exit 1 ;;
+      esac
+      echo "copilot-vm provisioning finished"
+
+runcmd:
+  - [/usr/local/sbin/provision-copilot-vm.sh]
