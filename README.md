@@ -1,54 +1,241 @@
 # skills-docker-devcontainer
 
-Run a GitHub Skills exercise in a Codespace-like container without Codespaces.
+Run a GitHub Skills exercise locally with **Docker or Podman**, using the
+exercise's own devcontainer, Features and lifecycle scripts. No exercise files
+are vendored here, and the launcher never rewrites upstream files. Codespaces
+continues to use the original configuration unchanged.
 
-Each exercise (repos in the [skills org](https://github.com/skills) with the `skills-course` topic) ships its own `.devcontainer/` with a Docker image, optional features and lifecycle scripts (`postCreate`, `postStart`, ...). Instead of duplicating those, `scripts/launch.sh` clones the exercise and starts that exact devcontainer with the open-source [Dev Containers CLI](https://github.com/devcontainers/cli).
+Use your learner repository when completing exercises and pushing work.
+Their Actions workflows still run on GitHub, not inside the local container.
 
-The exercise's Actions workflows still run on GitHub, so push your work to your copy of the exercise as usual.
+## Quick start
 
-## Install and set up a container engine
+Install Git, Node.js 20+ with `npx`, and Bash (macOS Bash 3.2 is supported).
+GitHub CLI is optional for public clones, and required for listing exercises.
+Choose one engine; see the full [installation and setup guide](docs/container-engines.md)
+for macOS, Windows/WSL and Linux, licensing, resources, sockets and troubleshooting.
 
-Choose **Docker** or **Podman**; you do not need both.
+| Option A: Docker | Option B: Podman |
+| --- | --- |
+| [Install Docker Desktop or Linux Engine](docs/container-engines.md#option-a-docker) | [Install Podman, optionally Podman Desktop](docs/container-engines.md#option-b-podman-and-podman-desktop) |
+| Start Docker Desktop, or your Linux Docker service | On macOS/Windows, initialize a machine once, then `podman machine start`; native Linux needs no machine |
+| `docker info` | `podman info` |
+| `scripts/launch.sh agentic-workflows-that-read-the-room` | `scripts/launch.sh agentic-workflows-that-read-the-room --engine podman` |
 
-| Option | Install and setup directions | Check the engine is running |
-| --- | --- | --- |
-| Docker Desktop, or Docker Engine on Linux | [Set up Docker](docs/container-engines.md#option-a-docker) | `docker info` |
-| Podman, with optional Podman Desktop GUI | [Set up Podman](docs/container-engines.md#option-b-podman-and-podman-desktop) | `podman info` |
+Podman is a first-class engine selection, **not a claim of verified exercise
+compatibility**. Its pilot results are listed separately below.
 
-The [container engine guide](docs/container-engines.md) includes macOS, Windows,
-and Linux installation links, startup steps, test-container commands, Compose
-setup, licensing notes, and troubleshooting. Both routes also need Git, Node.js
-with `npx`, and Bash. GitHub CLI (`gh`) is optional for launching public exercises
-and required by `scripts/list-exercises.sh`.
-
-The current `launch.sh` uses Docker. For Podman, use the guide's
-[explicit Dev Containers CLI commands](docs/container-engines.md#run-an-exercise-with-either-engine).
-Podman setup is documented but has not yet been validated against the pilot exercises.
-
-## Usage with the Docker launcher
+Inspect before executing:
 
 ```bash
-scripts/list-exercises.sh                                   # find exercises
-scripts/launch.sh build-applications-w-copilot-agent-mode   # skills/<name> template
-scripts/launch.sh my-user/my-exercise-copy                  # your copy of an exercise
-scripts/launch.sh <exercise> --no-shell                     # start without opening a shell
+scripts/list-exercises.sh
+scripts/list-exercises.sh --devcontainer
+scripts/launch.sh agentic-workflows-that-read-the-room --dry-run
+scripts/launch.sh agentic-workflows-that-read-the-room --no-shell
 ```
-The repo is cloned to `./exercises/<name>` (override with `--dir`). `GH_TOKEN` (or your `gh` login) is forwarded into the container.
 
-With VS Code you can instead open `exercises/<name>` and run **Dev Containers: Reopen in Container**.
-For Podman, first configure the extension's Docker Path as described in the
-[engine guide](docs/container-engines.md#optional-vs-code-setup).
+## Inputs and options
 
-## Exercise images (as of writing)
-| Image | Exercises |
+```bash
+scripts/launch.sh introduction-to-github                         # defaults to skills/
+scripts/launch.sh skills/agentic-workflows-that-read-the-room
+scripts/launch.sh https://github.com/skills/agentic-workflows-that-read-the-room
+scripts/launch.sh https://github.com/skills/agentic-workflows-that-read-the-room/tree/main
+scripts/launch.sh git@github.com:skills/agentic-workflows-that-read-the-room.git
+scripts/launch.sh my-owner/my-exercise.git --ref topic/my-branch
+```
+
+Any valid GitHub owner is accepted. Owner/repository/ref input is validated, not
+evaluated as shell code. URL refs may contain slashes; URL file browsing,
+query strings, percent-encoded refs and non-GitHub hosts are not supported.
+
+| Option | Behavior |
 | --- | --- |
-| `devcontainers/base:jammy` | build-applications-w-copilot-agent-mode, customize-your-github-copilot-experience, copilot-code-review, reusable-workflows, ... |
-| `devcontainers/python:3.13` | getting-started-with-github-copilot, test-with-actions, ... |
-| `devcontainers/javascript-node:*` | create-ai-powered-actions, create-applications-with-the-copilot-cli, ... |
-| `devcontainers/universal:2` | write-javascript-actions, agent-orchestration-build-your-ai-dream-team (large image) |
+| `--ref <branch/tag/SHA>` | Fetch the selected ref; conflicts with a different `/tree/<ref>` URL are rejected |
+| `--dir <path>` | Override `workspaces/<owner>/<repo>` relative to the current directory |
+| `--engine docker\|podman\|colima` | Select the engine; Docker is the default |
+| `--config-name <name>` | Select `.devcontainer/<name>/devcontainer.json` |
+| `--dry-run` | Inspect through the GitHub API; no clone, generated files, engine, or upstream code execution |
+| `--trust` | Consent to restricted execution for this owner; does not make the owner trusted |
+| `--forward-token` | Explicitly allow credentials for an otherwise-untrusted owner |
+| `--override` | Opt in to `overrides/<repo>.json`, regardless of owner |
+| `--override-file <path>` | Opt in to your own local JSONC merge patch |
+| `--no-shell` | Start without opening Bash in the container |
+| `--rebuild` | Recreate managed containers with `--remove-existing-container --build-no-cache` |
+| `--down` | Stop/remove this workspace's managed containers, including Compose sidecars |
+| `-h`, `--help` | Show help |
 
-Roughly 20 of the ~39 exercises define a devcontainer; the rest are Actions/Markdown-only and need no environment.
+Clones are shallow and use authenticated `gh repo clone` when available,
+otherwise HTTPS `git clone`. SSH input is normalized to the same GitHub identity.
+An explicit ref is checked out detached. Existing workspaces are **not reset or
+silently updated**; a different requested ref needs another `--dir`.
+The launcher checks an existing workspace's origin before reusing it.
+
+Config discovery follows `.devcontainer/devcontainer.json`, then
+`.devcontainer.json`, then `.devcontainer/<name>/devcontainer.json`. Multiple
+named configs require `--config-name` and print the choices. No config means
+the exercise needs no local environment: the launcher exits successfully.
+
+`--down` keeps your workspace, images, volumes and networks. Remove disposable
+workspaces yourself only after saving your work. Do not run a global Docker prune.
+
+## Trust and credentials
+
+Every launch prints the image/build/Compose inputs, Feature registries,
+lifecycle commands, mounts, run arguments, ports and privileged requirements.
+**These are executable programs, not a security sandbox.** Review the repository,
+Dockerfiles, images, Features and scripts before consenting.
+
+Only `skills` is trusted by default. You can replace the owner allowlist:
+
+```bash
+SKILLS_TRUSTED_OWNERS=skills,arilivigni scripts/launch.sh arilivigni/my-exercise
+```
+
+For other owners, type the owner name at the interactive prompt or, after
+reviewing and consenting, supply `--trust`. Non-interactive execution otherwise
+fails closed. Even with `--trust`:
+
+- `initializeCommand` is removed from the local adapter. For trusted owners it
+  remains enabled, with a warning that it executes **on the host**.
+- External bind mounts (including symlink escapes), named-volume access,
+  elevated privileges, unsafe/unrecognized run arguments, host-environment
+  interpolation and external build contexts are blocked. Known privileged
+  Features, such as Docker-in-Docker, are flagged and rejected.
+- Untrusted Compose configs and arbitrary `build.options` are refused because
+  their host access cannot be safely established by the static checks.
+- Before restricted startup, image labels and resolved Feature metadata are
+  also checked. This still does not make arbitrary build/install code safe.
+
+For trusted owners, an existing `GH_TOKEN` or the credential from `gh auth token`
+is passed using the CLI's `--remote-env`. For other owners this happens only with
+`--forward-token`, separately from execution consent. No token is written into
+the generated config. Lifecycle commands can read and exfiltrate a forwarded
+token; use the least-privileged credential possible.
+
+## What the local adapter changes
+
+The JSONC parser supports comments and trailing commas. It writes a generated
+`devcontainer.local.json` **next to** the selected original config and excludes
+it through the cloned repository's `.git/info/exclude`. It refuses to overwrite
+tracked files or an unrelated user-owned adapter.
+
+The initial Mac spike discovered that CLI 0.92 rejects
+`--config devcontainer.local.json`. The tested invocation is instead:
+
+```bash
+npx --yes @devcontainers/cli up \
+  --workspace-folder <clone> \
+  --config <clone>/.devcontainer/devcontainer.json \
+  --override-config <clone>/.devcontainer/devcontainer.local.json
+```
+
+This is a complete local configuration, not a CLI merge of two configs.
+Keeping the original config identity and adjacent override preserved relative
+Dockerfile paths and unchanged lifecycle script paths in the spike. A separate
+synthetic Compose run verified relative Compose paths too.
+
+The adapter publishes numeric `forwardPorts` and `appPort` using loopback-bound
+TCP ports. Required local ports and explicit `appPort` mappings fail clearly if
+unavailable; optional ports can use another free host port, which is printed.
+Existing explicit publications are retained, not duplicated. A `host:port`
+entry in **forwardPorts** means a service hostname, not a host-port mapping:
+`localhost:3000` works directly; `db:5432` requires a Compose service named `db`.
+In **appPort**, `8080:80` means host port 8080 to container port 80.
+
+Compose uses an additional adjacent, excluded `compose.local.json` to set
+service environment and publications, because Compose ignores `runArgs` and
+`containerEnv`. Upstream Compose mounts and explicit publications remain in
+effect, including any non-loopback bindings.
+
+Container environment parity adds `GITHUB_REPOSITORY`, `GITHUB_SERVER_URL`,
+`RepositoryName`, and `GITHUB_USER` when authenticated `gh` supplies it.
+The launcher never sets `CODESPACES` or `CODESPACE_NAME`. Existing guards such as
+`if [ -n "${CODESPACE_NAME:-}" ]` therefore keep Codespaces-only commands out of
+the local path.
+
+Optional overrides are JSON merge patches: objects merge, arrays replace and
+`null` removes a property. Nothing under `overrides/` applies automatically.
+The supplied orchestration override replaces the very large universal image
+with a base image plus Node and GitHub CLI; it is **not** the complete universal
+toolchain:
+
+```bash
+scripts/launch.sh agent-orchestration-build-your-ai-dream-team --override
+```
+
+## Compatibility evidence
+
+Local pilot date: **2026-12-13**; Apple Silicon, Docker Desktop Linux/ARM64,
+host Node 24 and Dev Containers CLI 0.92.0. Default and adapted results are
+deliberately distinguished. No exercise source changes were needed or retained.
+
+| Exercise | Docker on this Mac | Podman on this Mac | Lifecycle/tools/ports verified |
+| --- | --- | --- | --- |
+| `agentic-workflows-that-read-the-room` | Default blocked by npm registry TLS; **passed with explicit network-only image overlay** | Not yet verified on this machine | Unchanged postCreate/postStart, Astro build, gh/node/copilot; `127.0.0.1:4321` |
+| `build-applications-w-copilot-agent-mode` | Default blocked by npm registry TLS; **passed with explicit network-only image overlay** | Not yet verified on this machine | Unchanged lifecycle, gh/node, nested Docker, MongoDB ping; `5173`, `8000`, `27017` on loopback |
+| `customize-your-github-copilot-experience` | **Not verified**: default npm TLS failure; npm overlay then hit `files.pythonhosted.org` TLS failure in Python Feature | Not yet verified on this machine | JSONC inspection passed; container did not start; no lifecycle commands/ports in upstream config |
+| `agent-orchestration-build-your-ai-dream-team` | Default `universal:2` has **no ARM64 manifest**; explicit **slim + network overlay passed** | Not yet verified on this machine | Unchanged lifecycle, gh/node/copilot in the alternative image; no upstream ports |
+
+The temporary network image added only
+`ENV npm_config_registry=https://registry.npmjs.com` to the same base image;
+the host CLI used that registry alias too. This workaround is **not** enabled by
+the launcher or committed as an exercise default. It does not fix the separate
+Python CDN failure, and does not establish default-image compatibility.
+Repair registry connectivity and rerun before claiming a default pass.
+Never disable TLS verification to make a pilot pass.
+
+Also verified: non-`skills` API inspection and non-interactive refusal using
+`microsoft/vscode-remote-try-node`; a synthetic restricted fixture with no host
+initializer or token; Compose environment, sidecar ports, existing publications,
+no-cache rebuild and scoped cleanup; macOS Bash 3.2 and Linux Bash 5 unit tests.
+All pilot containers and disposable workspaces were cleaned up.
+Podman 6.2.1's client was present but had no reachable engine; only its
+engine-specific failure guidance was exercised. Colima was not installed.
+
+### Exercise images (verified from these four upstream configs)
+
+| Upstream image | Exercises inspected | Platform caveat |
+| --- | --- | --- |
+| `mcr.microsoft.com/devcontainers/base:jammy` | read-the-room, build-applications, customize-your-github-copilot-experience | ARM64 base pulled successfully; individual Features still need network access |
+| `mcr.microsoft.com/devcontainers/universal:2` | agent-orchestration-build-your-ai-dream-team | Native ARM64 pull failed; no claim of an emulated run |
+
+## Tests and automation
+
+```bash
+npm test
+# Equivalent, deliberately limited to this repo rather than cloned exercises:
+node --test test/*.test.mjs
+```
+
+Tests are dependency-free and need no Docker. PR CI runs them on Linux and macOS.
+The scheduled workflow discovers `skills-course` repositories with devcontainers
+using `scripts/list-exercises.sh --devcontainer --json`, then starts each on an
+isolated Docker runner without forwarding a repository token. A separate
+issue-writing job opens/updates one regression issue; universal-image failures
+are recorded as best-effort. Discovery found 23 configs during local validation,
+not a fixed catalog. Discovery, startup and issue reporting need GitHub Actions
+to run: workflow YAML parsed and passed actionlint locally, but the scheduled
+workflow was not executed end to end.
 
 ## Limitations
-- Codespaces-only variables and commands do not exist outside Codespaces (for example `${RepositoryName}` in `introduction-to-git`, or `gh cs ports ...` in `your-first-extension-for-github-copilot`).
-- No prebuilds or automatic HTTPS port forwarding; ports listed in `forwardPorts` are not published automatically.
+
+- This runs the environment, not every exercise activity. Codespaces-only steps
+  such as `gh cs ...`, editor extensions and automatic terminal tasks may need a
+  local equivalent. Launch the app's dev server yourself and bind it to
+  `0.0.0.0` inside the container for a published port to reach it.
+- No Codespaces prebuilds, hosted secrets, automatic HTTPS tunnels or web editor.
+  Publishing MongoDB's port does not change its upstream loopback-only bind.
+- Features, tags, remote downloads and exercises can change. Inspect again after
+  updating; use a commit ref where reproducibility matters. Existing containers
+  require `--rebuild` when the effective configuration or trust policy changes.
+- Image architecture, registry access, disk/memory, low ports and rootless UID
+  mapping remain engine-specific. Podman and Colima pilot behavior is unverified.
+  Compose port ranges and arbitrary remote host forwarding are not supported.
+- Use VS Code with the original config if desired; reopening normally selects
+  the upstream configuration, not this launcher's local adapter.
+
+## Running the GitHub Copilot app in a VM
+
+For isolating the entire desktop app rather than just an exercise's container,
+see the [VM guide](docs/vm.md), supplied by the companion stacked VM change.

@@ -85,7 +85,10 @@ docker compose version
 
 ## Option B: Podman and Podman Desktop
 
-Podman and Podman Desktop are free and open source. Use Podman 5 or newer for
+Podman and Podman Desktop are free, Apache-2.0-licensed open source
+([Podman license](https://github.com/containers/podman/blob/main/LICENSE),
+[Desktop license](https://github.com/podman-desktop/podman-desktop/blob/main/LICENSE)).
+Use Podman 5 or newer for
 the Dev Containers route described by
 [Microsoft's alternate-engine guidance](https://code.visualstudio.com/remote/advancedcontainers/docker-options#_podman).
 It describes Podman as mostly Docker-CLI-compatible, not identical.
@@ -104,6 +107,17 @@ Homebrew is an alternative, but upstream currently recommends the installer
 instead. If you choose Homebrew, follow the linked guide and keep to that
 distribution; do not mix Homebrew Podman with the installer-managed engine.
 Installing only a `docker` CLI alias is not a substitute for installing Podman.
+
+For the Homebrew alternative (not alongside an installer-managed engine):
+
+```bash
+brew install podman
+brew install --cask podman-desktop
+```
+
+Installers for all platforms are available from
+[Podman installation](https://podman.io/docs/installation) and
+[Podman Desktop downloads](https://podman-desktop.io/downloads).
 
 ### Install on Windows
 
@@ -154,6 +168,20 @@ If onboarding has not created a machine, create the default machine once:
 podman machine init
 ```
 
+For a new, sufficiently provisioned machine intended for large images, you can
+instead choose resources at initialization:
+
+```bash
+podman machine init --cpus 4 --memory 8192 --disk-size 40
+```
+
+Memory is in MiB and disk size in GiB. These are starting values, not a guarantee
+that `universal:2` will fit or support your CPU architecture. The current macOS
+provider default is **libkrun**; **applehv** is an alternative. See the
+[provider table](https://docs.podman.io/en/latest/markdown/podman-machine.1.html)
+and [initialization options](https://docs.podman.io/en/latest/markdown/podman-machine-init.1.html);
+do not replace an existing machine merely to change providers.
+
 If that machine is stopped, start it:
 
 ```bash
@@ -195,11 +223,54 @@ for that platform. Follow the [Podman installation guidance](https://podman.io/d
 and the tool's connection instructions. Do not copy a socket path from another
 OS or overwrite your Docker Desktop context globally.
 
+On macOS, `podman machine start` prints the API-forwarding socket and an
+`export DOCKER_HOST=unix://...` command for that machine. Use that actual path
+for Docker-API clients in the current shell, not a copied example path.
+See [the documented socket example](https://docs.podman.io/en/latest/markdown/podman-machine-start.1.html#examples).
+Native rootless Linux commonly uses the user service:
+
+```bash
+systemctl --user enable --now podman.socket
+export DOCKER_HOST="unix://${XDG_RUNTIME_DIR}/podman/podman.sock"
+```
+
+This is for clients needing the Docker API; `--engine podman` uses the Podman
+CLI directly and does not need a global Docker alias. Unset `DOCKER_HOST` in
+that shell before returning to Docker Desktop if it still points at Podman.
+
+Rootless differences are exercise-specific:
+
+- Bind-mount UID/GID mappings may need an explicit local override containing
+  `{"runArgs": ["--userns=keep-id"]}`. Review its interaction with `remoteUser`;
+  do not inject it automatically or change upstream files. This argument needs
+  a reviewed/trusted owner under the launcher's conservative run-argument policy.
+- Host ports below 1024 may require privileges or a higher host-port mapping.
+- `podman compose` needs a provider such as `docker-compose` or `podman-compose`.
+- Docker-in-Docker may require a **rootful** machine, and is not guaranteed to
+  work even then. If you deliberately choose that privilege change, stop the
+  machine and use `podman machine set --rootful`, then start it again. This can
+  change the visible container storage; it is never a launcher default.
+
+See [Podman's run reference](https://docs.podman.io/en/latest/markdown/podman-run.1.html)
+for user namespaces, mounts and port restrictions.
+
 ## Run an exercise with either engine
 
 Only run devcontainer configurations from repositories you trust: lifecycle
 commands and Features execute code, and `initializeCommand` runs on the host.
 Use your own learner copy when completing an exercise and pushing work.
+
+With this project's launcher, choose either:
+
+```bash
+scripts/launch.sh agentic-workflows-that-read-the-room --no-shell
+scripts/launch.sh agentic-workflows-that-read-the-room --engine podman --no-shell
+```
+
+`--engine podman` maps to `--docker-path podman`. The launcher checks the engine
+first and supplies local port/environment adaptation without editing upstream
+files. Consult the [trust model](../README.md#trust-and-credentials) before
+launching another owner's repository.
 
 From the root of an already-cloned exercise, the reference Dev Containers CLI
 can select the engine explicitly. Choose **one** pair of commands:
@@ -222,6 +293,36 @@ Install the Dev Containers extension. For Podman, set the **user setting**
 Container** on the exercise folder. Set it back to `docker` when using Docker.
 This is a local editor preference, not a change to the exercise repository.
 See [Microsoft's setup instructions](https://code.visualstudio.com/remote/advancedcontainers/docker-options#_podman).
+
+## Other Docker-compatible engines
+
+These alternatives were **not run on the validation Mac**:
+
+| Engine | Setup and launcher connection |
+| --- | --- |
+| [Colima](https://github.com/abiosoft/colima#installation) | Install Colima and the Docker CLI; `colima start`, then `scripts/launch.sh <skill> --engine colima`. With no existing `DOCKER_HOST`, the launcher uses the default `~/.colima/default/docker.sock`. For another profile, set its actual `DOCKER_HOST` explicitly. |
+| [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/) | Select the **Moby/dockerd** engine, not containerd-only mode; verify the selected Docker context with `docker info`, then use `--engine docker`. |
+| [OrbStack](https://docs.orbstack.dev/install) | Verify its Docker context with `docker info`, then use `--engine docker`. [Free use is personal and non-commercial only](https://orbstack.dev/pricing); business/commercial use requires a paid license. |
+
+The launcher honors `DOCKER_HOST` and the Docker CLI's current context; it does
+not globally change contexts. Colima and Rancher Desktop are open-source
+alternatives; Docker Desktop and OrbStack have the separate licensing conditions
+described above.
+
+## Per-engine verification checklist
+
+Run these separately for each engine, using a separate `--dir` if comparing them:
+
+1. Confirm the engine responds to `docker info` or `podman info` and run its
+   disposable `hello-world` smoke test.
+2. Run `scripts/launch.sh <skill> --dry-run`, review the execution summary, then
+   launch with `--engine docker` or `--engine podman` and `--no-shell`.
+3. Confirm lifecycle exit status, expected tools, and published ports using
+   that engine's `ps`, `exec`, and `port` commands. A published port is not proof
+   an application is listening; verify the actual service when relevant.
+4. Run `scripts/launch.sh <skill> --engine <engine> --down`. Check its containers
+   are gone, while your workspace remains. Record the ref, architecture, engine,
+   overrides and any failures instead of transferring a Docker result to Podman.
 
 ## Troubleshooting and verification boundaries
 
