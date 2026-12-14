@@ -74,13 +74,13 @@ export async function availablePort(port) {
   });
 }
 
-export async function adaptConfig(config, { repository, user, allocate = availablePort, reuse = false }) {
+export async function adaptConfig(config, { repository, user, allocate = availablePort, reuse = false, composePorts = [] }) {
   const local = structuredClone(config);
   const warnings = [];
   const ports = requestedPorts(config);
-  const existing = config.dockerComposeFile ? [] : explicitPublications(config.runArgs);
+  const existing = config.dockerComposeFile ? composePorts : explicitPublications(config.runArgs);
   for (const port of ports) {
-    const publication = existing.find(item => item.container === port.container);
+    const publication = existing.find(item => item.container === port.container && item.service === port.service);
     if (publication) {
       if (port.required && port.host !== publication.host) throw new Error(`Required local port ${port.host} conflicts with runArgs publication ${publication.host}.`);
       port.host = publication.host;
@@ -93,8 +93,9 @@ export async function adaptConfig(config, { repository, user, allocate = availab
     const available = !allocated.has(port.host) && (reuse || await allocate(port.host));
     if (!available) {
       if (port.required) throw new Error(`Required local port ${port.host} is unavailable (requireLocalPort/appPort). Stop its owner or choose an explicit local override.`);
-      do { port.host = await allocate(0); } while (port.host && allocated.has(port.host));
-      if (!port.host) throw new Error('No available local port.');
+      let attempts = 0;
+      do { port.host = await allocate(0); } while (port.host && allocated.has(port.host) && ++attempts < 20);
+      if (!port.host || allocated.has(port.host)) throw new Error('No available distinct local port.');
       warnings.push(`Port ${port.container} will use local port ${port.host}.`);
     }
     allocated.add(port.host);
@@ -114,6 +115,7 @@ export async function adaptConfig(config, { repository, user, allocate = availab
     if (typeof local.service !== 'string' || !/^[a-z\d][a-z\d_.-]*$/i.test(local.service)) throw new Error('Compose config requires a valid service.');
     compose = { services: { [local.service]: { environment } } };
     for (const port of ports) {
+      if (port.explicit) continue;
       const service = compose.services[port.service] ||= {};
       (service.ports ||= []).push({ target: port.container, published: String(port.host), host_ip: '127.0.0.1', protocol: 'tcp' });
     }

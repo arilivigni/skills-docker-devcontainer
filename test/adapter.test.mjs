@@ -42,6 +42,14 @@ test('Compose preserves relative paths and uses an additional service environmen
   assert.deepEqual(original.dockerComposeFile, ['../compose.yml', 'compose.dev.yml']);
 });
 
+test('Compose publications already present upstream are not duplicated', async () => {
+  const result = await adaptConfig(fixture('compose.json'), { ...context,
+    composePorts: [{ service: 'app', container: 3000, host: 3100 }, { service: 'db', container: 5432, host: 5432 }] });
+  assert.equal(result.ports[0].host, 3100);
+  assert.equal(result.compose.services.app.ports, undefined);
+  assert.equal(result.compose.services.db, undefined);
+});
+
 test('requireLocalPort is strict, while optional ports fall back and stay distinct', async () => {
   const config = { forwardPorts: [3000], portsAttributes: { 3000: { requireLocalPort: true } } };
   await assert.rejects(adaptConfig(config, { ...context, allocate: async () => undefined }), /Required local port 3000/);
@@ -82,4 +90,10 @@ test('port availability checks a real loopback socket', async t => {
   t.after(() => server.close());
   assert.equal(await availablePort(server.address().port), undefined);
   assert.ok(await availablePort(0));
+});
+
+test('repeated ephemeral allocations fail explicitly rather than hanging', async () => {
+  await assert.rejects(adaptConfig({ dockerComposeFile: 'compose.yml', service: 'app',
+    forwardPorts: ['one:3000', 'two:3000', 'three:3000'] }, { ...context, allocate: async port => port || 49152 }),
+  /No available distinct local port/);
 });

@@ -63,3 +63,13 @@ test('summary includes every execution surface and escapes control characters', 
   for (const word of ['Dockerfile', 'Compose', 'Mounts', 'runArgs', 'Privileges', 'ghcr.io', 'initializeCommand [HOST]', 'postStartCommand']) assert.ok(output.includes(word));
   assert.ok(!output.includes('\u001b'));
 });
+
+test('untrusted build contexts, Dockerfiles and local Features cannot escape the workspace', () => {
+  const options = { ...context, configDir: `${context.workspace}/.devcontainer` };
+  assert.doesNotThrow(() => applyPolicy({ build: { dockerfile: 'Dockerfile', context: '..' } }, options));
+  assert.doesNotThrow(() => applyPolicy({ build: { context: '${localWorkspaceFolder}' } }, options));
+  for (const config of [{ build: { context: '../..' } }, { dockerFile: '/etc/passwd' },
+    { build: { options: ['--secret=id=key,src=/etc/key'] } }, { features: { '../../outside': {} } }]) {
+    assert.throws(() => applyPolicy(config, options));
+  }
+});

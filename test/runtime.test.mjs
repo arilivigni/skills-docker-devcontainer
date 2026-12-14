@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { localConfig, writeAdapters, fetchWorkspace } from '../scripts/lib/runtime.mjs';
+import { localConfig, writeAdapters, fetchWorkspace, inspectMetadata, managedContainers } from '../scripts/lib/runtime.mjs';
 
 function workspace(t, configName = '.devcontainer/devcontainer.json') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skills-runtime-'));
@@ -58,8 +58,25 @@ test('noninteractive untrusted launch refuses before engine execution or adapter
   const result = spawnSync('/bin/bash', [launch, 'not-trusted/fixture', '--dir', dir, '--no-shell'], {
     encoding: 'utf8', env: { ...process.env, SKILLS_TRUSTED_OWNERS: '' },
   });
+
   assert.equal(result.status, 1);
   assert.match(result.stdout, /What will run: not-trusted\/fixture/);
   assert.match(result.stderr, /Non-interactive execution refused/);
   assert.equal(fs.existsSync(path.join(dir, '.devcontainer/devcontainer.local.json')), false);
+});
+
+test('restricted metadata checks reject image-label privileges before running the CLI', t => {
+  const { dir } = workspace(t);
+  const enginePath = path.join(dir, 'engine');
+  fs.writeFileSync(enginePath, '#!/usr/bin/env node\nconsole.log(JSON.stringify([{Config:{Labels:{"devcontainer.metadata":"[{\\"privileged\\":true}]"}}}]))\n', { mode: 0o755 });
+  assert.throws(() => inspectMetadata({ image: 'example:latest' }, [],
+    { dockerPath: enginePath, env: process.env }, { trusted: false, workspace: dir },
+    { slug: 'not-trusted/fixture' }, { trusted: false }), /elevated privileges/);
+});
+
+test('scoped cleanup includes Compose sidecars even when the primary was removed', t => {
+  const { dir } = workspace(t);
+  const enginePath = path.join(dir, 'engine');
+  fs.writeFileSync(enginePath, '#!/usr/bin/env node\nif(process.argv.some(a=>a.includes("com.docker.compose.project="))) console.log("sidecar-id");\n', { mode: 0o755 });
+  assert.deepEqual(managedContainers({ dockerPath: enginePath, env: process.env }, dir, 'not-trusted/fixture'), ['sidecar-id']);
 });

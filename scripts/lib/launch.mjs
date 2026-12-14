@@ -8,7 +8,7 @@ import { parseJSONC, mergePatch } from './jsonc.mjs';
 import { trustedOwners, trustDecision, applyPolicy, summary } from './policy.mjs';
 import { adaptConfig } from './adapter.mjs';
 import { command, authenticatedGh, remoteConfig, fetchWorkspace, localConfig,
-  engineSettings, managedContainers, writeAdapters, runCLI, statePath } from './runtime.mjs';
+  engineSettings, managedContainers, writeAdapters, runCLI, statePath, composeProject, composePublications, inspectMetadata } from './runtime.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const help = `Usage: scripts/launch.sh <skill|owner/repo|GitHub URL> [flags]
@@ -42,12 +42,7 @@ async function main() {
   if (fs.existsSync(workspace)) workspace = fs.realpathSync(workspace);
   if (options.down) {
     const engine = engineSettings(options.engine);
-    let ids = managedContainers(engine, workspace, repository.slug);
-    if (ids.length) {
-      const project = `skills-${createHash('sha256').update(workspace).digest('hex').slice(0, 16)}`;
-      const composeIds = command(engine.dockerPath, ['ps', '-aq', '--filter', `label=com.docker.compose.project=${project}`], engine);
-      ids = [...new Set([...ids, ...composeIds.split(/\s+/).filter(Boolean)])];
-    }
+    const ids = managedContainers(engine, workspace, repository.slug);
     console.log(`Remove launcher-managed containers for ${repository.slug} in ${workspace}: ${ids.length}. Workspace and volumes are kept.`);
     if (ids.length) command(engine.dockerPath, ['rm', '-f', ...ids], engine);
     return;
@@ -72,7 +67,8 @@ async function main() {
     consent: options.trust, forwardToken: options.forwardToken });
   console.log(`Config: ${source.relative}\n${summary(config, repository, policy)}`);
   let checked;
-  try { checked = applyPolicy(config, { trusted: policy.trusted, workspace }); }
+  const policyContext = { trusted: policy.trusted, workspace, configDir: path.resolve(workspace, path.dirname(source.relative)) };
+  try { checked = applyPolicy(config, policyContext); }
   catch (error) {
     if (!options.dryRun) throw error;
     console.log(`Launch would be BLOCKED: ${error.message}`);
@@ -80,7 +76,8 @@ async function main() {
   }
   for (const warning of checked.warnings) console.warn(`WARNING: ${warning}`);
   if (options.dryRun) {
-    const adapted = await adaptConfig(checked.config, { repository, allocate: async port => port || 49152 });
+    let examplePort = 49152;
+    const adapted = await adaptConfig(checked.config, { repository, allocate: async port => port || examplePort++ });
     console.log(`Planned publications (availability checked at launch): ${JSON.stringify(adapted.ports)}`);
     console.log('Dry run only: no files cloned or written, no engine or lifecycle commands executed.');
     return;
@@ -96,22 +93,24 @@ async function main() {
   }
   command('npx', ['--version']);
   const engine = engineSettings(options.engine);
-  engine.env.COMPOSE_PROJECT_NAME = `skills-${createHash('sha256').update(workspace).digest('hex').slice(0, 16)}`;
+  engine.env.COMPOSE_PROJECT_NAME = composeProject(workspace);
   const existing = managedContainers(engine, workspace, repository.slug);
   if (existing.length && options.rebuild) {
     // Free our own published ports before availability checks. Never touch other containers.
     command(engine.dockerPath, ['rm', '-f', ...existing], engine);
   }
   const user = useGh ? command('gh', ['api', 'user', '--jq', '.login']) : undefined;
-  const fingerprint = createHash('sha256').update(JSON.stringify({ config: checked.config, repository, user,
+  const identity = `${engine.dockerPath}|${engine.env.DOCKER_HOST || engine.env.DOCKER_CONTEXT || 'default'}`;
+  const fingerprint = createHash('sha256').update(JSON.stringify({ config: checked.config, source: source.relative, repository, user,
     trusted: policy.trusted, forwardToken: policy.forwardToken })).digest('hex');
-  const stateFile = statePath(workspace);
+  const stateFile = statePath(workspace, identity);
   let adapted;
   if (existing.length && !options.rebuild) {
     const previous = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : undefined;
     if (previous?.fingerprint !== fingerprint) throw new Error('Configuration or trust policy changed for an existing container. Use --rebuild to apply it.');
     adapted = previous.adapted;
-  } else adapted = await adaptConfig(checked.config, { repository, user });
+  } else adapted = await adaptConfig(checked.config, { repository, user,
+    composePorts: composePublications(checked.config, path.dirname(source.absolute), workspace, engine) });
   for (const warning of adapted.warnings) console.warn(`WARNING: ${warning}`);
   const local = writeAdapters(workspace, source.absolute, adapted);
   fs.writeFileSync(stateFile, JSON.stringify({ fingerprint, adapted }, null, 2) + '\n', { mode: 0o600 });
@@ -121,6 +120,7 @@ async function main() {
   const common = ['--workspace-folder', workspace, '--config', source.absolute, '--override-config', local,
     '--docker-path', engine.dockerPath, '--id-label', `skills.launcher.workspace=${workspace}`,
     '--id-label', `skills.launcher.repository=${repository.slug.toLowerCase()}`];
+  if (!policy.trusted) inspectMetadata(adapted.config, common, engine, policyContext, repository, policy);
   if (token) common.push('--remote-env', `GH_TOKEN=${token}`);
   console.log(`Local publications: ${JSON.stringify(adapted.ports)}`);
   if (existing.length && !options.rebuild) console.warn('WARNING: reusing an existing container; use --rebuild to apply image, environment or port changes.');

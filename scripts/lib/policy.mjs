@@ -67,7 +67,7 @@ function checkRunArgs(args, workspace) {
   }
 }
 
-export function applyPolicy(config, { trusted, workspace }) {
+export function applyPolicy(config, { trusted, workspace, configDir = workspace }) {
   const result = structuredClone(config);
   const warnings = [];
   const privilegedFeatures = Object.keys(config.features || {}).filter(feature =>
@@ -83,6 +83,18 @@ export function applyPolicy(config, { trusted, workspace }) {
   if (!trusted) {
     if (JSON.stringify(result).includes('${localEnv:')) throw new Error('Untrusted configs cannot interpolate host environment variables (${localEnv:...}).');
     if (result.dockerComposeFile) throw new Error('Untrusted Compose configs are blocked: includes, host mounts and privileges cannot be safely validated by this launcher. Review the owner before adding it to SKILLS_TRUSTED_OWNERS.');
+    if (result.build?.options?.length) throw new Error('Untrusted build.options are blocked (they can expose host paths, secrets or networks).');
+    const sources = [result.build?.dockerfile, result.build?.context, result.dockerFile, result.context].filter(value => value !== undefined);
+    for (const source of sources) {
+      if (typeof source !== 'string' || !withinWorkspace(path.resolve(configDir, source.replaceAll('${localWorkspaceFolder}', workspace)), workspace)) {
+        throw new Error('Untrusted Dockerfile and build context paths must remain inside the workspace.');
+      }
+    }
+    for (const feature of Object.keys(result.features || {})) {
+      if ((feature.startsWith('.') || feature.startsWith('/')) && !withinWorkspace(path.resolve(configDir, feature), workspace)) {
+        throw new Error('Local Features must remain inside the workspace.');
+      }
+    }
     if (result.privileged || result.capAdd?.length || result.securityOpt?.length || privilegedFeatures.length) {
       throw new Error(`Untrusted config requests elevated privileges${privilegedFeatures.length ? ` (${privilegedFeatures.join(', ')})` : ''}.`);
     }
@@ -112,8 +124,8 @@ export function summary(config, repository, policy) {
     const registry = feature.startsWith('./') ? 'local workspace' : feature.split('/')[0];
     lines.push(`  ${JSON.stringify(feature)} [registry: ${JSON.stringify(registry)}] ${JSON.stringify(options)}`);
   }
-  for (const key of lifecycleKeys) if (config[key] !== undefined) {
-    lines.push(`${key}${key === 'initializeCommand' ? ' [HOST]' : ''}: ${JSON.stringify(config[key])}`);
+  for (const key of lifecycleKeys) if (config[key] !== undefined || config[`${key}s`] !== undefined) {
+    lines.push(`${key}${key === 'initializeCommand' ? ' [HOST]' : ''}: ${JSON.stringify(config[key] ?? config[`${key}s`])}`);
   }
   lines.push('Images, Dockerfiles, Features and lifecycle scripts are executable code, not a sandbox.');
   return lines.join('\n');
