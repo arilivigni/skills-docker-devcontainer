@@ -1,0 +1,8 @@
+{
+  "dockerComposeFile": ["../compose.yml", "compose.dev.yml"],
+  "service": "app",
+  "workspaceFolder": "/workspace",
+  "forwardPorts": [3000, "db:5432"],
+  "postCreateCommand": ["sh", "./setup.sh"],
+  "containerEnv": { "EXAMPLE": "unchanged" }
+}

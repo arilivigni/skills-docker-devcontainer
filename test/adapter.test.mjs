@@ -1,0 +1,99 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import net from 'node:net';
+import { parseJSONC, mergePatch } from '../scripts/lib/jsonc.mjs';
+import { adaptConfig, requestedPorts, availablePort } from '../scripts/lib/adapter.mjs';
+
+const repository = { slug: 'someone/example', repo: 'example' };
+const context = { repository, user: 'learner', allocate: async port => port || 49152 };
+const fixture = name => parseJSONC(fs.readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8'));
+
+test('JSONC handles comments and trailing commas without touching string contents', async () => {
+  const original = fixture('commented.jsonc');
+  const { config } = await adaptConfig(original, context);
+  assert.equal(config.build.dockerfile, '../Dockerfile');
+  assert.equal(config.postCreateCommand, "echo 'https://example.org/a//b /* literal */ ,}'");
+  assert.deepEqual(config.runArgs, ['-p', '127.0.0.1:3000:3000', '-p', '127.0.0.1:8080:8080']);
+  assert.equal(config.customizations.vscode.settings.example, true);
+  assert.equal(original.runArgs, undefined);
+  assert.throws(() => parseJSONC('{"a": /* nope'), /unterminated/);
+  assert.throws(() => parseJSONC('{"a": ,}'), /invalid JSONC/);
+});
+
+test('local env parity preserves upstream env without pretending to be Codespaces', async () => {
+  const { config } = await adaptConfig({ containerEnv: { EXISTING: 'yes', CODESPACES: 'true', CODESPACE_NAME: 'x' },
+    remoteEnv: { CODESPACES: 'true', KEEP: 'yes' } }, context);
+  assert.deepEqual(config.containerEnv, { EXISTING: 'yes', GITHUB_REPOSITORY: 'someone/example',
+    GITHUB_USER: 'learner', GITHUB_SERVER_URL: 'https://github.com', RepositoryName: 'example' });
+  assert.deepEqual(config.remoteEnv, { KEEP: 'yes' });
+});
+
+test('Compose preserves relative paths and uses an additional service environment/port file', async () => {
+  const original = fixture('compose.json');
+  const { config, compose } = await adaptConfig(original, context);
+  assert.deepEqual(config.dockerComposeFile, ['../compose.yml', 'compose.dev.yml', 'compose.local.json']);
+  assert.deepEqual(config.postCreateCommand, ['sh', './setup.sh']);
+  assert.equal(config.runArgs, undefined);
+  assert.equal(config.containerEnv, undefined);
+  assert.equal(compose.services.app.environment.GITHUB_REPOSITORY, repository.slug);
+  assert.equal(compose.services.db.ports[0].target, 5432);
+  assert.equal(compose.services.app.ports[0].host_ip, '127.0.0.1');
+  assert.deepEqual(original.dockerComposeFile, ['../compose.yml', 'compose.dev.yml']);
+});
+
+test('Compose publications already present upstream are not duplicated', async () => {
+  const result = await adaptConfig(fixture('compose.json'), { ...context,
+    composePorts: [{ service: 'app', container: 3000, host: 3100 }, { service: 'db', container: 5432, host: 5432 }] });
+  assert.equal(result.ports[0].host, 3100);
+  assert.equal(result.compose.services.app.ports, undefined);
+  assert.equal(result.compose.services.db, undefined);
+});
+
+test('requireLocalPort is strict, while optional ports fall back and stay distinct', async () => {
+  const config = { forwardPorts: [3000], portsAttributes: { 3000: { requireLocalPort: true } } };
+  await assert.rejects(adaptConfig(config, { ...context, allocate: async () => undefined }), /Required local port 3000/);
+  const adapted = await adaptConfig({ forwardPorts: [3000] }, { ...context, allocate: async port => port ? undefined : 49152 });
+  assert.deepEqual(adapted.config.runArgs, ['-p', '127.0.0.1:49152:3000']);
+  assert.match(adapted.warnings[0], /49152/);
+  await assert.rejects(adaptConfig({ forwardPorts: [3000], portsAttributes: { '3000-3010': { requireLocalPort: true } } },
+    { ...context, allocate: async () => undefined }), /Required/);
+});
+
+test('appPort supports numbers and host:container strings and deduplicates forwardPorts', async () => {
+  const adapted = await adaptConfig({ appPort: [8080, '9000:3000'], forwardPorts: [3000], runArgs: ['--init'] }, context);
+  assert.deepEqual(adapted.config.runArgs, ['--init', '-p', '127.0.0.1:8080:8080', '-p', '127.0.0.1:9000:3000']);
+  assert.equal(adapted.config.appPort, undefined);
+  for (const config of [{ appPort: '../x' }, { forwardPorts: [0] }, { forwardPorts: [65536] },
+    { forwardPorts: ['db:5432'] }, { forwardPorts: ['8080:3000'] }]) assert.throws(() => requestedPorts(config));
+});
+
+test('merge patches replace arrays and remove null properties, without prototype pollution', () => {
+  const original = { image: 'old', features: { node: {} }, runArgs: ['--init'] };
+  assert.deepEqual(mergePatch(original, { image: 'new', features: null, runArgs: [] }), { image: 'new', runArgs: [] });
+  assert.equal(original.image, 'old');
+  assert.throws(() => mergePatch({}, JSON.parse('{"__proto__":{"polluted":true}}')), /Unsafe/);
+  assert.equal({}.polluted, undefined);
+});
+
+test('explicit publications are not duplicated and cannot undermine requireLocalPort', async () => {
+  const result = await adaptConfig({ runArgs: ['--publish=127.0.0.1:8080:3000'], forwardPorts: [3000] }, context);
+  assert.deepEqual(result.config.runArgs, ['--publish=127.0.0.1:8080:3000']);
+  assert.equal(result.ports[0].host, 8080);
+  await assert.rejects(adaptConfig({ runArgs: ['-p', '8080:3000'], forwardPorts: [3000],
+    portsAttributes: { 3000: { requireLocalPort: true } } }, context), /conflicts with runArgs/);
+});
+
+test('port availability checks a real loopback socket', async t => {
+  const server = net.createServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  assert.equal(await availablePort(server.address().port), undefined);
+  assert.ok(await availablePort(0));
+});
+
+test('repeated ephemeral allocations fail explicitly rather than hanging', async () => {
+  await assert.rejects(adaptConfig({ dockerComposeFile: 'compose.yml', service: 'app',
+    forwardPorts: ['one:3000', 'two:3000', 'three:3000'] }, { ...context, allocate: async port => port || 49152 }),
+  /No available distinct local port/);
+});

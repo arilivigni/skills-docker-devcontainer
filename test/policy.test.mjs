@@ -1,0 +1,75 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { trustedOwners, trustDecision, applyPolicy, summary } from '../scripts/lib/policy.mjs';
+
+const context = { trusted: false, workspace: '/tmp/skill-workspace' };
+test('consent and credential forwarding remain separate from owner trust', () => {
+  assert.deepEqual(trustDecision('SKILLS'), { trusted: true, allowed: true, forwardToken: true });
+  assert.deepEqual(trustDecision('other'), { trusted: false, allowed: false, forwardToken: false });
+  assert.deepEqual(trustDecision('other', { consent: true }), { trusted: false, allowed: true, forwardToken: false });
+  assert.equal(trustDecision('other', { forwardToken: true }).allowed, false);
+  assert.equal(trustDecision('other', { forwardToken: true }).forwardToken, true);
+  assert.equal(trustDecision('arilivigni', { owners: trustedOwners('skills, arilivigni') }).trusted, true);
+  assert.deepEqual(trustedOwners(''), []);
+  assert.throws(() => trustedOwners('skills,../x'), /SKILLS_TRUSTED_OWNERS/);
+});
+
+test('host initializer is stripped only for untrusted owners; source is unchanged', () => {
+  const config = { initializeCommand: 'echo host', postCreateCommand: 'echo container' };
+  const restricted = applyPolicy(config, context);
+  assert.equal(restricted.config.initializeCommand, undefined);
+  assert.equal(config.initializeCommand, 'echo host');
+  assert.equal(restricted.config.postCreateCommand, config.postCreateCommand);
+  assert.match(restricted.warnings[0], /Removed/);
+  assert.match(applyPolicy(config, { ...context, trusted: true }).warnings[0], /ON THE HOST/);
+});
+
+test('untrusted privileged options, opaque Compose, host interpolation and features fail closed', () => {
+  for (const runArgs of [['--privileged'], ['--cap-add', 'SYS_ADMIN'], ['--device=/dev/kvm'],
+    ['--pid=host'], ['--network', 'host'], ['--security-opt=seccomp=unconfined'],
+    ['--volumes-from=another'], ['--env-file', '/etc/secrets'], ['-v', '/etc:/etc']]) {
+    assert.throws(() => applyPolicy({ runArgs }, context));
+  }
+  for (const config of [{ privileged: true }, { capAdd: ['SYS_ADMIN'] }, { securityOpt: ['unconfined'] },
+    { features: { 'ghcr.io/devcontainers/features/docker-in-docker:2': {} } },
+    { dockerComposeFile: 'compose.yml' }, { containerEnv: { PASSWORD: '${localEnv:PASSWORD}' } },
+    { workspaceMount: 'type=bind,source=/home,target=/home' },
+    { mounts: ['type=volume,source=private-data,target=/data'] }]) {
+    assert.throws(() => applyPolicy(config, context));
+    assert.doesNotThrow(() => applyPolicy(config, { ...context, trusted: true }));
+  }
+});
+
+test('workspace mounts are allowed but lexical and symlink escapes are rejected', t => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'skills-policy-'));
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  fs.symlinkSync(os.tmpdir(), path.join(workspace, 'escape'));
+  const safe = { mounts: ['type=bind,source=${localWorkspaceFolder}/src,target=/src'],
+    runArgs: ['--init', '--publish=127.0.0.1:3000:3000', '--mount', 'type=bind,source=${localWorkspaceFolder},target=/workspace'] };
+  assert.doesNotThrow(() => applyPolicy(safe, { trusted: false, workspace }));
+  for (const source of [`${workspace}/../secret`, `${workspace}/escape/missing`, '${localWorkspaceFolder}/../secret']) {
+    assert.throws(() => applyPolicy({ mounts: [{ type: 'bind', source, target: '/data' }] }, { trusted: false, workspace }));
+  }
+});
+
+test('summary includes every execution surface and escapes control characters', () => {
+  const output = summary({ image: 'image', dockerComposeFile: 'compose.yml', build: { dockerfile: 'Dockerfile' },
+    features: { 'ghcr.io/devcontainers/features/node:1': {} }, initializeCommand: '\u001b[2J',
+    postStartCommand: ['echo', 'start'], mounts: ['/workspace'], runArgs: ['--privileged'] },
+  { slug: 'someone/repo' }, trustDecision('someone'));
+  for (const word of ['Dockerfile', 'Compose', 'Mounts', 'runArgs', 'Privileges', 'ghcr.io', 'initializeCommand [HOST]', 'postStartCommand']) assert.ok(output.includes(word));
+  assert.ok(!output.includes('\u001b'));
+});
+
+test('untrusted build contexts, Dockerfiles and local Features cannot escape the workspace', () => {
+  const options = { ...context, configDir: `${context.workspace}/.devcontainer` };
+  assert.doesNotThrow(() => applyPolicy({ build: { dockerfile: 'Dockerfile', context: '..' } }, options));
+  assert.doesNotThrow(() => applyPolicy({ build: { context: '${localWorkspaceFolder}' } }, options));
+  for (const config of [{ build: { context: '../..' } }, { dockerFile: '/etc/passwd' },
+    { build: { options: ['--secret=id=key,src=/etc/key'] } }, { features: { '../../outside': {} } }]) {
+    assert.throws(() => applyPolicy(config, options));
+  }
+});

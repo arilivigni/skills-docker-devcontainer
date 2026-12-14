@@ -1,0 +1,130 @@
+import net from 'node:net';
+
+function portNumber(value) {
+  if (!/^\d+$/.test(String(value)) || +value < 1 || +value > 65535) throw new Error(`Invalid port: ${JSON.stringify(value)}`);
+  return +value;
+}
+
+function attributes(config, port) {
+  const result = { ...config.otherPortsAttributes };
+  for (const [key, value] of Object.entries(config.portsAttributes || {})) {
+    const range = /^(\d+)-(\d+)$/.exec(key);
+    if (+key === port || range && port >= +range[1] && port <= +range[2]) Object.assign(result, value);
+  }
+  return result;
+}
+
+export function requestedPorts(config) {
+  const ports = [];
+  const add = (service, container, host, required) => {
+    const duplicate = ports.find(port => port.service === service && port.container === container);
+    if (duplicate) {
+      if (required && duplicate.host !== host) throw new Error(`Conflicting mappings for port ${container}.`);
+      duplicate.required ||= required;
+    } else ports.push({ service, container, host, required });
+  };
+  for (const value of Array.isArray(config.appPort) ? config.appPort : config.appPort === undefined ? [] : [config.appPort]) {
+    const match = /^(?:(?:127\.0\.0\.1:)?(\d+):)?(\d+)$/.exec(String(value));
+    if (!match) throw new Error(`Unsupported appPort: ${JSON.stringify(value)}. Use a number or hostPort:containerPort.`);
+    const container = portNumber(match[2]);
+    add(config.service, container, portNumber(match[1] || match[2]), true);
+  }
+  for (const value of config.forwardPorts || []) {
+    const match = /^(?:([a-z\d_.-]+):)?(\d+)$/i.exec(String(value));
+    if (!match) throw new Error(`Unsupported forwardPorts entry: ${JSON.stringify(value)}`);
+    const host = match[1];
+    const container = portNumber(match[2]);
+    let service = config.service;
+    if (host && !['localhost', '127.0.0.1'].includes(host)) {
+      if (!config.dockerComposeFile) throw new Error(`Cannot publish ${value}: forwarding another host requires a Compose service.`);
+      service = host;
+    }
+    add(service, container, container, attributes(config, container).requireLocalPort === true);
+  }
+  return ports;
+}
+
+function explicitPublications(args = []) {
+  const publications = [];
+  for (let i = 0; i < args.length; i++) {
+    let value;
+    if (args[i] === '-p' || args[i] === '--publish') value = args[++i];
+    else if (args[i].startsWith('--publish=')) value = args[i].slice(10);
+    else if (args[i].startsWith('-p') && !args[i].startsWith('--')) value = args[i].slice(2);
+    if (value !== undefined) {
+      const match = /^(?:(?:127\.0\.0\.1|0\.0\.0\.0):)?(\d+):(\d+)(?:\/tcp)?$/.exec(value);
+      if (!match) throw new Error(`Cannot reconcile runArgs publication ${JSON.stringify(value)} with forwardPorts/appPort. Use explicit TCP host:container ports.`);
+      publications.push({ host: portNumber(match[1]), container: portNumber(match[2]) });
+    }
+  }
+  return publications;
+}
+
+export async function availablePort(port) {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', error => {
+      if (['EADDRINUSE', 'EACCES'].includes(error.code)) resolve(undefined);
+      else reject(error);
+    });
+    server.listen(port, '127.0.0.1', () => {
+      const assigned = server.address().port;
+      server.close(error => error ? reject(error) : resolve(assigned));
+    });
+  });
+}
+
+export async function adaptConfig(config, { repository, user, allocate = availablePort, reuse = false, composePorts = [] }) {
+  const local = structuredClone(config);
+  const warnings = [];
+  const ports = requestedPorts(config);
+  const existing = config.dockerComposeFile ? composePorts : explicitPublications(config.runArgs);
+  for (const port of ports) {
+    const publication = existing.find(item => item.container === port.container && item.service === port.service);
+    if (publication) {
+      if (port.required && port.host !== publication.host) throw new Error(`Required local port ${port.host} conflicts with runArgs publication ${publication.host}.`);
+      port.host = publication.host;
+      port.required = true;
+      port.explicit = true;
+    }
+  }
+  const allocated = new Set();
+  for (const port of ports) {
+    const available = !allocated.has(port.host) && (reuse || await allocate(port.host));
+    if (!available) {
+      if (port.required) throw new Error(`Required local port ${port.host} is unavailable (requireLocalPort/appPort). Stop its owner or choose an explicit local override.`);
+      let attempts = 0;
+      do { port.host = await allocate(0); } while (port.host && allocated.has(port.host) && ++attempts < 20);
+      if (!port.host || allocated.has(port.host)) throw new Error('No available distinct local port.');
+      warnings.push(`Port ${port.container} will use local port ${port.host}.`);
+    }
+    allocated.add(port.host);
+  }
+  const environment = { ...local.containerEnv, GITHUB_REPOSITORY: repository.slug,
+    GITHUB_SERVER_URL: 'https://github.com', RepositoryName: repository.repo };
+  if (user) environment.GITHUB_USER = user;
+  delete environment.CODESPACES;
+  delete environment.CODESPACE_NAME;
+  if (local.remoteEnv) {
+    delete local.remoteEnv.CODESPACES;
+    delete local.remoteEnv.CODESPACE_NAME;
+  }
+  delete local.appPort;
+  let compose;
+  if (local.dockerComposeFile) {
+    if (typeof local.service !== 'string' || !/^[a-z\d][a-z\d_.-]*$/i.test(local.service)) throw new Error('Compose config requires a valid service.');
+    compose = { services: { [local.service]: { environment } } };
+    for (const port of ports) {
+      if (port.explicit) continue;
+      const service = compose.services[port.service] ||= {};
+      (service.ports ||= []).push({ target: port.container, published: String(port.host), host_ip: '127.0.0.1', protocol: 'tcp' });
+    }
+    local.dockerComposeFile = [...(Array.isArray(local.dockerComposeFile) ? local.dockerComposeFile : [local.dockerComposeFile]), 'compose.local.json'];
+    delete local.containerEnv;
+    warnings.push('Compose uses compose.local.json for environment and ports; upstream Compose ports/mounts remain in effect.');
+  } else {
+    local.containerEnv = environment;
+    local.runArgs = [...(local.runArgs || []), ...ports.filter(port => !port.explicit).flatMap(port => ['-p', `127.0.0.1:${port.host}:${port.container}`])];
+  }
+  return { config: local, compose, ports, warnings };
+}
