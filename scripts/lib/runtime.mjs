@@ -505,8 +505,8 @@ export async function runCLI(args, { env, cwd, token, interactive = false }) {
     for (const [stream, target] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
       let pending = '';
       const redact = text => token ? text.split(token).join('[REDACTED]') : text;
-      stream.on('data', data => {
-        pending += data.toString();
+      stream.setEncoding('utf8').on('data', data => {
+        pending += data;
         const end = pending.lastIndexOf('\n');
         if (end >= 0) {
           target.write(redact(pending.slice(0, end + 1)));

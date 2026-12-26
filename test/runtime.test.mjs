@@ -717,6 +717,22 @@ test('restricted launch refuses host initialization in inspected metadata and cl
   assert.equal(fs.existsSync(fs.readFileSync(path.join(dir, 'inspected-path'), 'utf8').trim()), false);
 });
 
+test('noninteractive CLI output preserves multibyte text and redacts tokens on both streams', t => {
+  const { env, run, stub } = restrictedLauncher(t);
+  env.GH_TOKEN = 'fixture-only';
+  // Three-byte characters cross the pipe's buffer boundaries on a long lifecycle line.
+  const text = '\u20ac'.repeat(65536);
+  fs.writeFileSync(path.join(env.HOME, 'output'), `${text} ${env.GH_TOKEN}`);
+  stub('npx', `case "$3" in
+    read-configuration) echo '{"mergedConfiguration":{}}' ;;
+    up) cat "$HOME/output"; echo; cat "$HOME/output" >&2 ;;
+  esac`);
+  const result = run('desktop', '', '--forward-token');
+  assert.equal(result.status, 0);
+  assert.ok(result.stdout.includes(`${text} [REDACTED]\n`));
+  assert.ok(result.stderr.endsWith(`${text} [REDACTED]`));
+});
+
 test('restricted launch refuses a temporary directory inside the workspace', t => {
   const { dir, run, env } = restrictedLauncher(t);
   env.TMPDIR = dir;
