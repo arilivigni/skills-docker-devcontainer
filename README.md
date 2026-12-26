@@ -221,7 +221,8 @@ CLI resolve `${localEnv:NAME}` and workspace references while keeping literal
 With `"dockerComposeFile": []`, the launcher follows the Dev Containers CLI's
 workspace discovery order: `COMPOSE_FILE` in the host environment, then in
 the workspace `.env`, then `docker-compose.yml` and an optional
-`docker-compose.override.yml`. The port check and the generated adapter use
+`docker-compose.override.yml`. Compose parses `.env` quotes, variable references
+and `COMPOSE_PATH_SEPARATOR`. The port check and the generated adapter use
 the same upstream files in order, before `compose.local.json`.
 For trusted launches, the port check expands workspace and
 `${localEnv:NAME}` / `${env:NAME:default}` references in Compose file paths.

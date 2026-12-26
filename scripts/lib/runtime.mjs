@@ -8,8 +8,8 @@ import { parseJSONC, parseConfigObject } from './jsonc.mjs';
 import { applyPolicy, summary } from './policy.mjs';
 import { requestedPorts } from './adapter.mjs';
 
-export function command(executable, args, { env = process.env, cwd, optional = false } = {}) {
-  const result = spawnSync(executable, args, { encoding: 'utf8', env, cwd, maxBuffer: 16 * 1024 * 1024 });
+export function command(executable, args, { env = process.env, cwd, input, optional = false } = {}) {
+  const result = spawnSync(executable, args, { encoding: 'utf8', env, cwd, input, maxBuffer: 16 * 1024 * 1024 });
   if (result.error?.code === 'ENOENT') {
     if (optional) return undefined;
     throw new Error(`Missing required tool: ${executable}. See docs/container-engines.md.`);
@@ -231,17 +231,32 @@ export function statePath({ workspace, trusted, slug }, engine) {
   return path.join(dir, `skills-launcher-${id}.json`);
 }
 
-export function resolveComposeConfig(config, workspace, env) {
+function composeFileSelection(engine, workspace, dotenv) {
+  // Let Compose parse dotenv syntax without loading any project files or dumping the host environment.
+  const environment = { FILES: '${COMPOSE_FILE-}', SEPARATOR: '${COMPOSE_PATH_SEPARATOR-}' };
+  const input = JSON.stringify({ services: { selection: { image: 'scratch', environment } } });
+  const output = command(engine.dockerPath, ['compose', '--env-file', dotenv, '-f', '-', 'config', '--format', 'json'],
+    { cwd: workspace, env: cliEnvironment(engine.env, true), input });
+  const values = JSON.parse(output).services?.selection?.environment;
+  if (typeof values?.FILES !== 'string' || typeof values.SEPARATOR !== 'string') {
+    throw new Error('Compose did not resolve the workspace .env file selection. Specify dockerComposeFile explicitly.');
+  }
+  // Compose escapes literal dollars when serializing its model.
+  return { files: values.FILES.replaceAll('$$', '$'), separator: values.SEPARATOR.replaceAll('$$', '$') };
+}
+
+export function resolveComposeConfig(config, workspace, engine) {
   if (!Array.isArray(config.dockerComposeFile) || config.dockerComposeFile.length) return config;
   // The CLI discovers files relative to the workspace only while dockerComposeFile is empty.
   const dotenv = path.join(workspace, '.env');
-  let selection = env.COMPOSE_FILE;
+  let selection = engine.env.COMPOSE_FILE;
+  let separator = engine.env.COMPOSE_PATH_SEPARATOR;
   if (fs.statSync(dotenv, { throwIfNoEntry: false })?.isFile()) {
     // The CLI stops passing --env-file once we append the explicit local override.
-    env.COMPOSE_ENV_FILES = dotenv;
-    if (!selection) selection = /^COMPOSE_FILE=(.+)$/m.exec(readLauncherFile(workspace, dotenv))?.[1].trim();
+    engine.env.COMPOSE_ENV_FILES = dotenv;
+    if (!selection) ({ files: selection, separator } = composeFileSelection(engine, workspace, dotenv));
   }
-  const files = selection ? selection.split(path.delimiter) : ['docker-compose.yml'];
+  const files = selection ? selection.split(separator || path.delimiter) : ['docker-compose.yml'];
   if (!selection && fs.statSync(path.join(workspace, 'docker-compose.override.yml'), { throwIfNoEntry: false })?.isFile()) {
     files.push('docker-compose.override.yml');
   }

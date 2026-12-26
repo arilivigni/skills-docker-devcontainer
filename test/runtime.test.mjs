@@ -720,6 +720,12 @@ test('implicit Compose files are resolved once for the adapter and publication i
     info|ps) exit 0 ;;
     compose)
       [ "$COMPOSE_ENV_FILES" = "$(pwd -P)/.env" ] || exit 2
+      if [ "$2" = --env-file ]; then
+        [ "$3" = "$COMPOSE_ENV_FILES" ] && [ "$4" = -f ] && [ "$5" = - ] || exit 3
+        cat > "$HOME/selection-input"
+        echo '{"services":{"selection":{"environment":{"FILES":"base.yml|custom $$$$.yml","SEPARATOR":"|"}}}}'
+        exit 0
+      fi
       shift
       while [ "$1" = -f ]; do printf '%s\\n' "$2"; shift 2; done > "$HOME/compose-files"
       echo '{"services":{"app":{"ports":[{"protocol":"tcp","target":3000}]}}}' ;;
@@ -739,8 +745,10 @@ test('implicit Compose files are resolved once for the adapter and publication i
   start(['docker-compose.yml', 'docker-compose.override.yml']);
   config.forwardPorts = [3000];
   fs.writeFileSync(path.join(clone, '.devcontainer', 'devcontainer.json'), JSON.stringify(config));
-  fs.writeFileSync(path.join(clone, '.env'), `COMPOSE_FILE=base.yml${path.delimiter}custom.yml\n`);
-  start(['base.yml', 'custom.yml']);
+  fs.writeFileSync(path.join(clone, '.env'),
+    'LAYER=custom\nCOMPOSE_PATH_SEPARATOR=|\nCOMPOSE_FILE="base.yml|${LAYER} $$$$.yml" # layers\n');
+  start(['base.yml', 'custom $$.yml']);
+  assert.match(fs.readFileSync(path.join(env.HOME, 'selection-input'), 'utf8'), /\$\{COMPOSE_FILE-/);
   env.COMPOSE_FILE = 'ops/explicit.yml';
   start(['ops/explicit.yml']);
 });

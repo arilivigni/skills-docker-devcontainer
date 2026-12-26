@@ -109,7 +109,7 @@ async function main() {
   }
   const engine = engineSettings(options.engine);
   engine.env.COMPOSE_PROJECT_NAME = composeProject(workspace, repository.slug);
-  const launchConfig = resolveComposeConfig(checked.config, workspace, engine.env);
+  const launchConfig = resolveComposeConfig(checked.config, workspace, engine);
   const stateFile = statePath({ ...policyContext, slug: repository.slug }, engine);
   const stateRoot = policy.trusted ? workspace : path.dirname(stateFile);
   const cli = cliSettings(engine, policyContext, policy.trusted ? root : stateRoot);
