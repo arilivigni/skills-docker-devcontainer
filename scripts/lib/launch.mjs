@@ -7,7 +7,7 @@ import { parseArgs, resolveInput, workspacePath } from './resolver.mjs';
 import { parseJSONC, mergePatch } from './jsonc.mjs';
 import { trustedOwners, trustDecision, applyPolicy, summary } from './policy.mjs';
 import { adaptConfig } from './adapter.mjs';
-import { command, authenticatedGh, remoteConfig, fetchWorkspace, localConfig,
+import { command, authenticatedGh, remoteConfig, fetchWorkspace, localConfig, readLauncherFile, writeLauncherFile,
   engineSettings, managedContainers, writeAdapters, runCLI, statePath, composeProject, composePublications, inspectMetadata } from './runtime.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -106,7 +106,8 @@ async function main() {
     trusted: policy.trusted, forwardToken: policy.forwardToken })).digest('hex');
   let cachedHosts;
   if (existing.length && !options.rebuild) {
-    const previous = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : undefined;
+    const text = readLauncherFile(workspace, stateFile);
+    const previous = text === undefined ? undefined : JSON.parse(text);
     if (previous?.fingerprint !== fingerprint || !Array.isArray(previous.cachedHosts)) {
       throw new Error('Configuration, trust policy or cached ports changed for an existing container. Use --rebuild to apply it.');
     }
@@ -117,7 +118,7 @@ async function main() {
   for (const warning of adapted.warnings) console.warn(`WARNING: ${warning}`);
   const local = writeAdapters(workspace, source.absolute, adapted);
   const state = { fingerprint, cachedHosts: adapted.ports.map(port => port.host) };
-  fs.writeFileSync(stateFile, JSON.stringify(state, null, 2) + '\n', { mode: 0o600 });
+  writeLauncherFile(workspace, stateFile, JSON.stringify(state, null, 2) + '\n');
   let token;
   if (policy.forwardToken) token = process.env.GH_TOKEN || (useGh ? command('gh', ['auth', 'token']) : undefined);
   if (policy.forwardToken && !token) console.warn('WARNING: no GH_TOKEN/gh credential available; token will not be forwarded.');

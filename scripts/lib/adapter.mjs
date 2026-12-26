@@ -83,7 +83,7 @@ export async function adaptConfig(config, { repository, user, allocate = availab
   const local = structuredClone(config);
   const warnings = [];
   const ports = requestedPorts(config);
-  const existing = config.dockerComposeFile ? composePorts : explicitPublications(config.runArgs);
+  const existing = ports.length ? (config.dockerComposeFile ? composePorts : explicitPublications(config.runArgs)) : [];
   const reserved = new Set(existing.map(item => item.host));
   const allocated = new Set();
   if (cachedHosts && cachedHosts.length !== ports.length) throw new Error('Cached port count changed. Use --rebuild.');
@@ -125,7 +125,8 @@ export async function adaptConfig(config, { repository, user, allocate = availab
   let compose;
   if (local.dockerComposeFile) {
     if (typeof local.service !== 'string' || !/^[a-z\d][a-z\d_.-]*$/i.test(local.service)) throw new Error('Compose config requires a valid service.');
-    compose = { services: { [local.service]: { environment } } };
+    compose = { services: Object.create(null) };
+    compose.services[local.service] = { environment };
     for (const port of ports) {
       if (port.explicit) continue;
       const service = compose.services[port.service] ||= {};

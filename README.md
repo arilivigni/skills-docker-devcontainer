@@ -69,7 +69,8 @@ Clones are shallow and use authenticated `gh repo clone` when available,
 otherwise HTTPS `git clone`. SSH input is normalized to the same GitHub identity.
 An explicit ref is checked out detached. Existing workspaces are **not reset or
 silently updated**; a different requested ref needs another `--dir`.
-The launcher checks an existing workspace's origin before reusing it.
+The launcher checks an existing workspace's origin before reusing it. Use a
+standalone clone with its own `.git` directory, not a linked Git worktree.
 
 Config discovery follows `.devcontainer/devcontainer.json`, then
 `.devcontainer.json`, then `.devcontainer/<name>/devcontainer.json`. Multiple
@@ -119,7 +120,8 @@ token; use the least-privileged credential possible.
 The JSONC parser supports comments and trailing commas. It writes a generated
 `devcontainer.local.json` **next to** the selected original config and excludes
 it through the cloned repository's `.git/info/exclude`. It refuses to overwrite
-tracked files or an unrelated user-owned adapter.
+tracked files or an unrelated user-owned adapter. Adapter, state and Git
+exclusion writes reject symlinks and redirected directories.
 
 The initial Mac spike discovered that CLI 0.92 rejects
 `--config devcontainer.local.json`. The tested invocation is instead:
@@ -153,8 +155,9 @@ effect, including any non-loopback bindings.
 
 On reuse, the launcher regenerates the adapter from the policy-checked config.
 It caches only a configuration fingerprint and host port numbers in the clone's
-Git directory, separately for each Docker context and endpoint. Use `--rebuild`
-if an existing container's cache is missing, outdated or incompatible.
+Git directory, separately for each Docker context and endpoint or Podman
+connection. Use `--rebuild` if an existing container's cache is missing,
+outdated or incompatible.
 
 Container environment parity adds `GITHUB_REPOSITORY`, `GITHUB_SERVER_URL`,
 `RepositoryName`, and `GITHUB_USER` when authenticated `gh` supplies it.
@@ -220,8 +223,9 @@ Tests are dependency-free and need no Docker. PR CI runs them on Linux and macOS
 The scheduled workflow discovers `skills-course` repositories with devcontainers
 using `scripts/list-exercises.sh --devcontainer --json`, then starts each on an
 isolated Docker runner without forwarding a repository token. A separate
-issue-writing job opens/updates one regression issue; universal-image failures
-are recorded as best-effort. Discovery found 23 configs during local validation,
+issue-writing job keeps one regression issue open until all expected results
+are downloaded and no non-heavy checks fail. Universal-image failures are
+recorded as best-effort. Discovery found 23 configs during local validation,
 not a fixed catalog. Discovery, startup and issue reporting need GitHub Actions
 to run: workflow YAML parsed and passed actionlint locally, but the scheduled
 workflow was not executed end to end.

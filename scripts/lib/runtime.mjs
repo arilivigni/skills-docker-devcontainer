@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { resolveInput, selectConfig } from './resolver.mjs';
 import { parseJSONC } from './jsonc.mjs';
 import { applyPolicy, summary } from './policy.mjs';
+import { requestedPorts } from './adapter.mjs';
 
 export function command(executable, args, { env = process.env, optional = false } = {}) {
   const result = spawnSync(executable, args, { encoding: 'utf8', env, maxBuffer: 16 * 1024 * 1024 });
@@ -52,6 +53,14 @@ export async function remoteConfig(repository, configName, useGh) {
   return { relative: selected, config: parseJSONC(Buffer.from(blob.content, 'base64').toString('utf8'), selected) };
 }
 
+function gitDirectory(workspace) {
+  const dir = path.join(workspace, '.git');
+  if (!fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error(`Expected a standalone clone with a .git directory inside ${workspace}. Choose a different --dir.`);
+  }
+  return dir;
+}
+
 export function fetchWorkspace(repository, workspace, useGh) {
   if (!fs.existsSync(workspace)) {
     fs.mkdirSync(path.dirname(workspace), { recursive: true });
@@ -62,7 +71,7 @@ export function fetchWorkspace(repository, workspace, useGh) {
       command('git', ['-C', workspace, 'checkout', '--detach', 'FETCH_HEAD']);
     }
   } else {
-    if (!fs.existsSync(path.join(workspace, '.git'))) throw new Error(`Refusing to reuse a non-repository directory: ${workspace}`);
+    gitDirectory(workspace);
     const origin = command('git', ['-C', workspace, 'remote', 'get-url', 'origin']);
     if (resolveInput(origin).slug.toLowerCase() !== repository.slug.toLowerCase()) {
       throw new Error('Workspace origin does not match the requested repository. Choose a different --dir.');
@@ -122,16 +131,26 @@ export function composeProject(workspace) {
   return `skills-${createHash('sha256').update(workspace).digest('hex').slice(0, 16)}`;
 }
 
+function podmanTarget(engine) {
+  const { CONTAINER_CONNECTION: name, CONTAINER_HOST: host } = engine.env;
+  if (!name && host) return host;
+  const connections = JSON.parse(command('podman', ['system', 'connection', 'list', '--format', 'json'], engine));
+  const selected = connections.find(connection => name ? connection.Name === name : connection.Default);
+  if (!name && !selected) return 'local';
+  if (!selected?.URI) throw new Error('Cannot resolve the selected Podman connection. Check `podman system connection list`.');
+  return `${selected.Name}|${selected.URI}`;
+}
+
 export function statePath(workspace, engine) {
   const target = engine.dockerPath === 'docker'
     ? command('docker', ['context', 'inspect', '--format', '{{.Name}}|{{.Endpoints.docker.Host}}'], engine)
-    : engine.env.DOCKER_HOST || engine.env.DOCKER_CONTEXT || 'default';
+    : podmanTarget(engine);
   const id = createHash('sha256').update(`${engine.dockerPath}|${target}`).digest('hex').slice(0, 16);
-  return path.join(command('git', ['-C', workspace, 'rev-parse', '--absolute-git-dir']), `skills-launcher-${id}.json`);
+  return path.join(gitDirectory(workspace), `skills-launcher-${id}.json`);
 }
 
 export function composePublications(config, configDir, workspace, engine) {
-  if (!config.dockerComposeFile) return [];
+  if (!config.dockerComposeFile || !requestedPorts(config).length) return [];
   const files = Array.isArray(config.dockerComposeFile) ? config.dockerComposeFile : [config.dockerComposeFile];
   const args = files.flatMap(file => ['-f', path.resolve(configDir, file.replaceAll('${localWorkspaceFolder}', workspace))]);
   const merged = JSON.parse(command(engine.dockerPath, ['compose', ...args, 'config', '--format', 'json'], engine));
@@ -168,6 +187,39 @@ export function inspectMetadata(config, common, engine, context, repository, pol
   console.log('Resolved image/Feature policy:\n' + summary(inspection.mergedConfiguration, repository, policy));
 }
 
+function withLauncherFile(workspace, file, flags, use) {
+  const relative = path.relative(workspace, file);
+  const expected = path.resolve(fs.realpathSync(workspace), relative);
+  if (relative.startsWith('..') || path.isAbsolute(relative) || fs.realpathSync(path.dirname(file)) !== path.dirname(expected)) {
+    throw new Error(`Refusing to use a redirected launcher directory: ${path.dirname(file)}`);
+  }
+  // Open without truncating, then check the actual descriptor before reading or writing.
+  const fd = fs.openSync(file, flags | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK, 0o600);
+  try {
+    const opened = fs.fstatSync(fd);
+    const current = fs.lstatSync(file);
+    if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== current.dev || opened.ino !== current.ino ||
+        fs.realpathSync(file) !== expected) {
+      throw new Error(`Refusing to use an unsafe launcher file: ${file}`);
+    }
+    return use(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+export function readLauncherFile(workspace, file) {
+  if (!fs.lstatSync(file, { throwIfNoEntry: false })) return undefined;
+  return withLauncherFile(workspace, file, fs.constants.O_RDONLY, fd => fs.readFileSync(fd, 'utf8'));
+}
+
+export function writeLauncherFile(workspace, file, content) {
+  withLauncherFile(workspace, file, fs.constants.O_CREAT | fs.constants.O_WRONLY, fd => {
+    fs.ftruncateSync(fd, 0);
+    fs.writeFileSync(fd, content);
+  });
+}
+
 const marker = '// Generated by skills-docker-devcontainer; local only.\n';
 export function writeAdapters(workspace, configPath, adapted) {
   const outputs = [[path.join(path.dirname(configPath), 'devcontainer.local.json'), marker + JSON.stringify(adapted.config, null, 2) + '\n']];
@@ -177,20 +229,22 @@ export function writeAdapters(workspace, configPath, adapted) {
     if (command('git', ['-C', workspace, 'ls-files', '--', path.relative(workspace, file)])) {
       throw new Error(`Refusing to overwrite a tracked file: ${file}`);
     }
-    if (fs.existsSync(file)) {
-      if (fs.lstatSync(file).isSymbolicLink()) throw new Error(`Refusing to overwrite symlink: ${file}`);
-      const text = fs.readFileSync(file, 'utf8');
+    const text = readLauncherFile(workspace, file);
+    if (text !== undefined) {
       const ours = file.endsWith('compose.local.json') ? parseJSONC(text)['x-skills-launcher'] === true : text.startsWith(marker);
       if (!ours) throw new Error(`Local adapter already exists and was not generated by this launcher: ${file}`);
     }
   }
-  const gitDir = command('git', ['-C', workspace, 'rev-parse', '--absolute-git-dir']);
-  const exclude = path.join(gitDir, 'info', 'exclude');
-  fs.mkdirSync(path.dirname(exclude), { recursive: true });
-  const previous = fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8') : '';
-  const entries = outputs.map(([file]) => '/' + path.relative(workspace, file).split(path.sep).join('/'));
-  fs.appendFileSync(exclude, '\n' + entries.filter(entry => !previous.split('\n').includes(entry)).join('\n') + '\n');
-  for (const [file, content] of outputs) fs.writeFileSync(file, content, { mode: 0o600 });
+  const info = path.join(gitDirectory(workspace), 'info');
+  if (!fs.lstatSync(info, { throwIfNoEntry: false })) fs.mkdirSync(info);
+  const flags = fs.constants.O_CREAT | fs.constants.O_RDWR | fs.constants.O_APPEND;
+  withLauncherFile(workspace, path.join(info, 'exclude'), flags, fd => {
+    const previous = new Set(fs.readFileSync(fd, 'utf8').split('\n'));
+    const entries = outputs.map(([file]) => '/' + path.relative(workspace, file).split(path.sep).join('/'));
+    const missing = entries.filter(entry => !previous.has(entry));
+    if (missing.length) fs.writeFileSync(fd, '\n' + missing.join('\n') + '\n');
+  });
+  for (const [file, content] of outputs) writeLauncherFile(workspace, file, content);
   return outputs[0][0];
 }
 

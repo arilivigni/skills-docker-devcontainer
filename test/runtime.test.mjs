@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { localConfig, writeAdapters, fetchWorkspace, inspectMetadata, managedContainers } from '../scripts/lib/runtime.mjs';
+import { localConfig, writeAdapters, fetchWorkspace, inspectMetadata, managedContainers, statePath, composePublications } from '../scripts/lib/runtime.mjs';
 import { parseJSONC } from '../scripts/lib/jsonc.mjs';
 
 const launch = fileURLToPath(new URL('../scripts/launch.sh', import.meta.url));
@@ -36,8 +36,11 @@ test('locates root config and writes only excluded adjacent adapters', t => {
   assert.match(git(['check-ignore', local]), /devcontainer.local.json/);
   assert.equal(fs.readFileSync(file, 'utf8'), before);
   assert.equal(git(['diff']), '');
+  const exclude = path.join(dir, '.git/info/exclude');
+  const entries = fs.readFileSync(exclude, 'utf8');
   writeAdapters(dir, file, { config: { image: 'updated' } });
   assert.match(fs.readFileSync(local, 'utf8'), /updated/);
+  assert.equal(fs.readFileSync(exclude, 'utf8'), entries);
 });
 
 test('never overwrites a tracked or user-owned adapter', t => {
@@ -49,10 +52,32 @@ test('never overwrites a tracked or user-owned adapter', t => {
   assert.throws(() => writeAdapters(dir, file, { config: {} }), /tracked file/);
 });
 
+test('Git exclusions cannot be redirected through the file or its parent directory', t => {
+  const { dir, file } = workspace(t);
+  const other = workspace(t).dir;
+  const info = path.join(dir, '.git/info');
+  const exclude = path.join(info, 'exclude');
+  const target = path.join(other, 'exclude');
+  fs.writeFileSync(target, 'keep\n');
+  fs.mkdirSync(info, { recursive: true });
+  fs.rmSync(exclude, { force: true });
+  fs.symlinkSync(target, exclude);
+  const write = () => writeAdapters(dir, file, { config: {} });
+  assert.throws(write, /ELOOP|symlink/i);
+  fs.renameSync(info, path.join(dir, '.git/old-info'));
+  fs.symlinkSync(other, info, 'dir');
+  assert.throws(write, /redirected/);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'keep\n');
+  assert.equal(fs.existsSync(path.join(path.dirname(file), 'devcontainer.local.json')), false);
+});
+
 test('workspace reuse checks repository identity rather than trusting an arbitrary directory', t => {
   const { dir } = workspace(t);
   assert.equal(fetchWorkspace({ slug: 'not-trusted/fixture' }, dir, false), fs.realpathSync(dir));
   assert.throws(() => fetchWorkspace({ slug: 'skills/other' }, dir, false), /origin does not match/);
+  fs.renameSync(path.join(dir, '.git'), path.join(dir, 'metadata'));
+  fs.symlinkSync('metadata', path.join(dir, '.git'), 'dir');
+  assert.throws(() => fetchWorkspace({ slug: 'not-trusted/fixture' }, dir, false), /standalone clone/);
 });
 
 test('noninteractive untrusted launch refuses before engine execution or adapter writes', t => {
@@ -67,7 +92,7 @@ test('noninteractive untrusted launch refuses before engine execution or adapter
   assert.equal(fs.existsSync(path.join(dir, '.devcontainer/devcontainer.local.json')), false);
 });
 
-test('reuse regenerates the restricted adapter and keeps allocations separate by Docker context', t => {
+function restrictedLauncher(t) {
   const { dir, file } = workspace(t);
   fs.writeFileSync(file, JSON.stringify({ build: { dockerfile: 'Dockerfile' }, forwardPorts: [3000] }));
   const stub = (name, script) => fs.writeFileSync(path.join(dir, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
@@ -75,28 +100,70 @@ test('reuse regenerates the restricted adapter and keeps allocations separate by
   stub('docker', `case "$1" in
     context) echo "$TEST_CONTEXT" ;;
     ps) echo "$TEST_CONTAINER" ;;
-    info) exit 0 ;;
+    info|rm) exit 0 ;;
     *) exit 1 ;;
   esac`);
   stub('npx', `if [ "$3" = read-configuration ]; then echo '{"mergedConfiguration":{}}'; fi`);
-  const run = (context, existing = '') => {
-    const result = spawnSync('/bin/bash', [launch, 'not-trusted/fixture', '--dir', dir, '--trust', '--no-shell'], {
+  const run = (context, existing = '', ...args) => spawnSync('/bin/bash',
+    [launch, 'not-trusted/fixture', '--dir', dir, '--trust', '--no-shell', ...args], {
       encoding: 'utf8', env: { PATH: `${dir}${path.delimiter}${process.env.PATH}`, TEST_CONTEXT: context, TEST_CONTAINER: existing },
     });
+  const stateFiles = () => fs.readdirSync(path.join(dir, '.git')).filter(name => name.startsWith('skills-launcher-'))
+    .map(name => path.join(dir, '.git', name));
+  return { file, run, stateFiles };
+}
+
+test('reuse regenerates the restricted adapter and keeps allocations separate by Docker context', t => {
+  const { file, run, stateFiles } = restrictedLauncher(t);
+  const adapter = (context, existing) => {
+    const result = run(context, existing);
     assert.equal(result.status, 0, result.stderr);
     return parseJSONC(fs.readFileSync(path.join(path.dirname(file), 'devcontainer.local.json'), 'utf8'));
   };
-  const stateFiles = () => fs.readdirSync(path.join(dir, '.git')).filter(name => name.startsWith('skills-launcher-'));
-  const first = run('desktop|unix:///desktop.sock');
-  const stateFile = path.join(dir, '.git', stateFiles()[0]);
+  const first = adapter('desktop|unix:///desktop.sock');
+  const [stateFile] = stateFiles();
   const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   assert.equal(state.adapted, undefined);
   assert.equal(state.cachedHosts.length, 1);
   state.adapted = { config: { initializeCommand: 'not allowed' }, warnings: [] };
   fs.writeFileSync(stateFile, JSON.stringify(state));
-  run('other|unix:///other.sock');
+  adapter('other|unix:///other.sock');
   assert.equal(stateFiles().length, 2);
-  assert.deepEqual(run('desktop|unix:///desktop.sock', 'existing'), first);
+  assert.deepEqual(adapter('desktop|unix:///desktop.sock', 'existing'), first);
+});
+
+test('rebuild never follows a symlink in place of launcher state', t => {
+  const { run, stateFiles } = restrictedLauncher(t);
+  const target = workspace(t).file;
+  const before = fs.readFileSync(target, 'utf8');
+  const first = run('desktop');
+  assert.equal(first.status, 0, first.stderr);
+  const [stateFile] = stateFiles();
+  fs.unlinkSync(stateFile);
+  fs.symlinkSync(target, stateFile);
+  const result = run('desktop', 'existing', '--rebuild');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /ELOOP|symlink/i);
+  assert.equal(fs.readFileSync(target, 'utf8'), before);
+});
+
+test('Podman state follows the selected connection, its URI and the configured default', t => {
+  const { dir } = workspace(t);
+  fs.writeFileSync(path.join(dir, 'podman'), '#!/bin/sh\necho "$TEST_CONNECTIONS"\n', { mode: 0o755 });
+  const key = (active, env = {}, uri = 'unix:///one.sock') => statePath(dir, { dockerPath: 'podman',
+    env: { PATH: dir, TEST_CONNECTIONS: JSON.stringify([
+      { Name: 'one', URI: uri, Default: active === 'one' },
+      { Name: 'two', URI: 'unix:///two.sock', Default: active === 'two' },
+    ]), ...env } });
+  assert.notEqual(key('one'), key('two'));
+  assert.notEqual(key('one'), key('one', {}, 'unix:///other.sock'));
+  assert.equal(key('one'), key('two', { CONTAINER_CONNECTION: 'one', CONTAINER_HOST: 'unix:///ignored.sock' }));
+  assert.notEqual(key('one', { CONTAINER_HOST: 'unix:///a.sock' }), key('one', { CONTAINER_HOST: 'unix:///b.sock' }));
+  assert.throws(() => key('one', { CONTAINER_CONNECTION: 'unknown' }), /resolve.*connection/);
+});
+
+test('Compose does not need publication inspection without adapter-managed ports', () => {
+  assert.deepEqual(composePublications({ dockerComposeFile: 'compose.yml' }, '.', '.', { dockerPath: 'not-invoked' }), []);
 });
 
 test('restricted metadata checks reject image-label privileges before running the CLI', t => {

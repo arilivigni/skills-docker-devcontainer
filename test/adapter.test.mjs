@@ -50,6 +50,15 @@ test('Compose publications already present upstream are not duplicated', async (
   assert.equal(result.compose.services.db, undefined);
 });
 
+test('Compose serializes sidecar names that are also object properties', async () => {
+  const { compose } = await adaptConfig({ dockerComposeFile: 'compose.yml', service: 'app',
+    forwardPorts: ['constructor:3001', '__proto__:3002'] }, context);
+  const { services } = JSON.parse(JSON.stringify(compose));
+  assert.equal(services.constructor.ports[0].target, 3001);
+  assert.equal(services.__proto__.ports[0].target, 3002);
+  assert.equal(Object.prototype.ports, undefined);
+});
+
 test('requireLocalPort is strict, while optional ports fall back and stay distinct', async () => {
   const config = { forwardPorts: [3000], portsAttributes: { 3000: { requireLocalPort: true } } };
   await assert.rejects(adaptConfig(config, { ...context, allocate: async () => undefined }), /Required local port 3000/);
@@ -89,6 +98,14 @@ test('UDP publications pass through without claiming TCP ports', async () => {
   assert.deepEqual((await adaptConfig({ runArgs }, context)).config.runArgs, runArgs);
   const result = await adaptConfig({ runArgs, forwardPorts: [8125] }, context);
   assert.deepEqual(result.config.runArgs, [...runArgs, '-p', '127.0.0.1:8125:8125']);
+});
+
+test('unmanaged publications do not require a fixed TCP host port', async () => {
+  const runArgs = ['--publish=80', '-p', '3000-3004:9000-9004'];
+  const result = await adaptConfig({ runArgs, forwardPorts: [] }, context);
+  assert.deepEqual(result.config.runArgs, runArgs);
+  assert.deepEqual(result.ports, []);
+  await assert.rejects(adaptConfig({ runArgs, forwardPorts: [80] }, context), /Cannot reconcile/);
 });
 
 test('existing publications take priority over preferred and fallback host ports', async () => {
