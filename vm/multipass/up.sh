@@ -3,6 +3,9 @@
 # The guest gets XFCE + xrdp (connect with an RDP client), git, curl, gh, a browser
 # (Firefox, best effort) and the Copilot .deb for the guest architecture.
 # Optionally adds Docker or Podman.
+# Hosts: macOS 14+ (Apple Silicon or Intel), Linux (snap), and Windows 10/11 from
+# Git Bash or WSL (WSL uses the Windows multipass.exe). The guest matches the host
+# CPU architecture (arm64 or amd64).
 # Status: Unverified: not yet run end to end (see docs/vm.md).
 #
 # Usage: vm/multipass/up.sh <command> [options]
@@ -25,8 +28,8 @@
 #   -n, --dry-run    show the launch command and rendered cloud-init; run nothing
 #   -h, --help       show this help
 #
-# IMAGE overrides the Ubuntu image (default: 24.04). Multipass keeps instance
-# disks on the system volume; do not move them to an exFAT drive.
+# IMAGE overrides the Ubuntu image (default: 24.04). Keep Multipass instance
+# disks on a local native filesystem (APFS, NTFS, ext4...), not exFAT or FAT.
 set -euo pipefail
 
 usage() { sed -n '2,/^[^#]/{/^#/s/^# \{0,1\}//p;}' "$0"; exit "${1:-1}"; }
@@ -44,6 +47,7 @@ LAUNCH_TIMEOUT=1800
 RDP_USER=ubuntu
 TEMPLATE="$(cd "$(dirname "$0")" && pwd)/cloud-init.yaml"
 CFG=""
+MULTIPASS=multipass
 trap '[ -z "$CFG" ] || rm -f "$CFG"' EXIT
 
 run() {
@@ -68,25 +72,63 @@ parse_positive_decimal() { # <flag> <value>
   printf '%s\n' "$value"
 }
 
-require_multipass() {
-  command -v multipass >/dev/null && return 0
-  if [ "$DRY_RUN" = 1 ]; then warn "multipass is not installed (dry run continues)"; return 0; fi
-  die "multipass not found; install it first (macOS 14 or newer): brew install --cask multipass"
+host_os() {
+  case "$(uname -s)" in
+    Darwin) echo macos ;;
+    Linux) if grep -qi microsoft /proc/version 2>/dev/null; then echo wsl; else echo linux; fi ;;
+    MINGW*|MSYS*|CYGWIN*) echo windows ;;
+    *) echo other ;;
+  esac
+}
+HOST_OS=$(host_os)
+# Keep Git Bash from rewriting POSIX paths in arguments passed to multipass.exe.
+if [ "$HOST_OS" = windows ]; then export MSYS_NO_PATHCONV=1; fi
+
+install_hint() {
+  case "$HOST_OS" in
+    macos) echo "macOS 14 or newer: brew install --cask multipass, or the installer from https://canonical.com/multipass/install" ;;
+    linux) echo "Linux: sudo snap install multipass" ;;
+    windows) echo "Windows 10/11: the installer from https://canonical.com/multipass/install (or: winget install Canonical.Multipass)" ;;
+    wsl) echo "WSL: install Multipass on Windows (https://canonical.com/multipass/install); this script then uses multipass.exe" ;;
+    *) echo "see https://canonical.com/multipass/install" ;;
+  esac
 }
 
+require_multipass() {
+  if command -v multipass >/dev/null; then MULTIPASS=multipass; return 0; fi
+  if command -v multipass.exe >/dev/null; then MULTIPASS=multipass.exe; return 0; fi
+  if [ "$DRY_RUN" = 1 ]; then warn "multipass is not installed (dry run continues)"; return 0; fi
+  die "multipass not found; install it first. $(install_hint)"
+}
+
+mp() { "$MULTIPASS" "$@"; }
+
 check_host() {
-  if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
-    warn "built for an Apple Silicon Mac; this host is $(uname -s)/$(uname -m), so the guest will not be arm64"
-  fi
   [ -f "$TEMPLATE" ] || die "missing $TEMPLATE"
+  [ "$HOST_OS" != other ] || warn "untested host $(uname -s); Multipass supports macOS, Linux and Windows"
+  echo "host: $HOST_OS/$(uname -m) (the Ubuntu guest uses the same CPU architecture)"
+}
+
+# Where Multipass keeps instance disks on this host (best effort).
+storage_path() {
+  case "$HOST_OS" in
+    linux) if [ -d /var/snap/multipass/common ]; then echo /var/snap/multipass/common; else echo /; fi ;;
+    windows) if [ -n "${PROGRAMDATA:-}" ] && command -v cygpath >/dev/null; then cygpath -u "$PROGRAMDATA"; else echo /; fi ;;
+    wsl) if [ -d /mnt/c ]; then echo /mnt/c; else echo /; fi ;;
+    *) echo / ;;
+  esac
 }
 
 check_disk() {
-  local avail_kb avail_gb need=$((DISK_GB + 5))
-  avail_kb=$(df -Pk / | awk 'NR==2 {print $4}')
+  local path avail_kb avail_gb need=$((DISK_GB + 5))
+  path=$(storage_path)
+  avail_kb=$(df -Pk "$path" 2>/dev/null | awk 'NR==2 {print $4}' || true)
+  case "$avail_kb" in
+    ''|*[!0-9]*) warn "could not check free space on $path; make sure ${need} GB are free"; return 0 ;;
+  esac
   avail_gb=$((avail_kb / 1024 / 1024))
-  [ "$avail_gb" -ge "$need" ] || die "only ${avail_gb} GB free on the system volume; need ${need} GB for a ${DISK_GB} GB disk"
-  echo "ok: ${avail_gb} GB free on the system volume"
+  [ "$avail_gb" -ge "$need" ] || die "only ${avail_gb} GB free on $path; need ${need} GB for a ${DISK_GB} GB disk"
+  echo "ok: ${avail_gb} GB free on $path"
 }
 
 check_name() {
@@ -94,9 +136,11 @@ check_name() {
     || die "invalid --name '$NAME': letters, digits and hyphens only; must start with a letter and end with a letter or digit"
 }
 
-instance_exists() { multipass info "$NAME" >/dev/null 2>&1; }
-instance_state() { multipass info "$NAME" 2>/dev/null | awk '/^State:/ {print $2; exit}'; }
-instance_ip() { multipass info "$NAME" 2>/dev/null | awk '/^IPv4:/ {print $2; exit}'; }
+# multipass.exe prints CRLF line endings; strip CR before parsing.
+instance_info() { mp info "$NAME" 2>/dev/null | tr -d '\r'; }
+instance_exists() { mp info "$NAME" >/dev/null 2>&1; }
+instance_state() { instance_info | awk '/^State:/ {print $2; exit}'; }
+instance_ip() { instance_info | awk '/^IPv4:/ {print $2; exit}'; }
 
 gen_password() {
   local pw
@@ -119,14 +163,17 @@ connect_info() { # connect_info [password]
     echo "  Change it after logging in with: passwd"
   else
     echo "  Password: not displayed here; use the password printed on first launch or reset it with:"
-    echo "            multipass exec $NAME -- sudo passwd $RDP_USER"
+    echo "            $MULTIPASS exec $NAME -- sudo passwd $RDP_USER"
   fi
   cat <<EOF
 
-Connect with Microsoft Remote Desktop / Windows App (free, Mac App Store):
-add a PC with the host and user above and accept the certificate warning
-(xrdp uses a self-signed certificate). The IP can change after a restart;
-re-run: $0 connect-info --name $NAME
+Connect with any RDP client, for example:
+  macOS:   Windows App (free, Mac App Store)
+  Windows: Remote Desktop Connection (built in: mstsc)
+  Linux:   Remmina with its RDP plugin
+Add a connection with the host and user above and accept the certificate
+warning (xrdp uses a self-signed certificate). The IP can change after a
+restart; re-run: $0 connect-info --name $NAME
 
 In the XFCE session, open the Copilot app from the Applications menu and sign
 in (it opens a browser; needs a Copilot plan or your own model provider).
@@ -140,7 +187,7 @@ cmd_up() {
   check_host; require_multipass
   if [ "$DRY_RUN" != 1 ] && instance_exists; then
     state=$(instance_state)
-    if [ "$state" != Running ]; then run multipass start "$NAME"; fi
+    if [ "$state" != Running ]; then run "$MULTIPASS" start "$NAME"; fi
     echo "VM '$NAME' already exists (state: ${state:-unknown}); not re-provisioning."
     connect_info
     return 0
@@ -153,8 +200,10 @@ cmd_up() {
   sed -e "s/__PASSWORD__/$password/" -e "s/__CONTAINER_ENGINE__/$ENGINE/" "$TEMPLATE" > "$CFG"
   if grep -Eq '__(PASSWORD|CONTAINER_ENGINE)__' "$CFG"; then die "cloud-init placeholders were not replaced"; fi
 
-  run multipass launch "$IMAGE" --name "$NAME" --cpus "$CPUS" --memory "${MEMORY_GB}G" \
-    --disk "${DISK_GB}G" --cloud-init "$CFG" --timeout "$LAUNCH_TIMEOUT" || launch_rc=$?
+  # Pass cloud-init on stdin: the Linux snap can't read the host's /tmp, and
+  # multipass.exe can't read Git Bash or WSL paths.
+  run "$MULTIPASS" launch "$IMAGE" --name "$NAME" --cpus "$CPUS" --memory "${MEMORY_GB}G" \
+    --disk "${DISK_GB}G" --cloud-init - --timeout "$LAUNCH_TIMEOUT" < "$CFG" || launch_rc=$?
   case "$launch_rc" in
     0) ;;
     75) warn "multipass timed out waiting for first boot; cloud-init may still be running" ;;
@@ -167,23 +216,23 @@ cmd_up() {
   fi
 
   echo "Waiting for cloud-init to finish (desktop, xrdp and app install)..."
-  multipass exec "$NAME" -- cloud-init status --wait || provision_rc=$?
+  mp exec "$NAME" -- cloud-init status --wait || provision_rc=$?
   if [ "$provision_rc" -ne 0 ]; then
-    warn "cloud-init check failed (exit $provision_rc); inspect: multipass exec $NAME -- sudo tail -n 100 /var/log/cloud-init-output.log"
+    warn "cloud-init check failed (exit $provision_rc); inspect: $MULTIPASS exec $NAME -- sudo tail -n 100 /var/log/cloud-init-output.log"
   fi
   connect_info "$password"
   return "$provision_rc"
 }
 
-cmd_down() { require_multipass; run multipass stop "$NAME"; }
+cmd_down() { require_multipass; run "$MULTIPASS" stop "$NAME"; }
 
 cmd_delete() {
   require_multipass
   confirm "Delete and purge VM '$NAME' and its disk?"
-  run multipass delete --purge "$NAME"
+  run "$MULTIPASS" delete --purge "$NAME"
 }
 
-cmd_status() { require_multipass; multipass info "$NAME"; }
+cmd_status() { require_multipass; mp info "$NAME"; }
 
 cmd_connect_info() { require_multipass; instance_exists || die "VM '$NAME' not found; run: $0 up --name $NAME"; connect_info; }
 
