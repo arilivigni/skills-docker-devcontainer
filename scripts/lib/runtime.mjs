@@ -151,12 +151,32 @@ function podmanTarget(engine) {
   return `${selected.Name}|${selected.URI}`;
 }
 
-export function statePath(workspace, engine) {
+function outsideWorkspace(workspace, directory) {
+  const relative = path.relative(workspace, directory);
+  return path.isAbsolute(relative) || relative.split(path.sep)[0] === '..';
+}
+
+function privateStateDirectory(workspace) {
+  const dir = path.join(fs.realpathSync(os.homedir()), '.skills-docker-devcontainer');
+  if (!outsideWorkspace(workspace, dir)) {
+    throw new Error('Restricted launches require a private state directory outside the workspace.');
+  }
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stat = fs.lstatSync(dir);
+  if (!stat.isDirectory() || stat.uid !== process.getuid?.() || (stat.mode & 0o777) !== 0o700) {
+    throw new Error(`Restricted launches require a private state directory owned by the current user (mode 0700): ${dir}`);
+  }
+  return dir;
+}
+
+export function statePath({ workspace, trusted }, engine) {
   const target = engine.dockerPath === 'docker'
     ? command('docker', ['context', 'inspect', '--format', '{{.Name}}|{{.Endpoints.docker.Host}}'], engine)
     : podmanTarget(engine);
-  const id = createHash('sha256').update(`${engine.dockerPath}|${target}`).digest('hex').slice(0, 16);
-  return path.join(gitDirectory(workspace), `skills-launcher-${id}.json`);
+  const key = `${engine.dockerPath}|${target}`;
+  const id = createHash('sha256').update(trusted ? key : JSON.stringify([workspace, key])).digest('hex').slice(0, 16);
+  const dir = trusted ? gitDirectory(workspace) : privateStateDirectory(workspace);
+  return path.join(dir, `skills-launcher-${id}.json`);
 }
 
 export function composePublications(config, configDir, workspace, engine) {
@@ -250,9 +270,9 @@ export function inspectMetadata(config, common, engine, context, repository, pol
   console.log('Resolved image/Feature policy:\n' + summary(merged, repository, policy));
 }
 
-function withLauncherFile(workspace, file, flags, use) {
-  const relative = path.relative(workspace, file);
-  const expected = path.resolve(fs.realpathSync(workspace), relative);
+function withLauncherFile(root, file, flags, use) {
+  const relative = path.relative(root, file);
+  const expected = path.resolve(fs.realpathSync(root), relative);
   if (relative.startsWith('..') || path.isAbsolute(relative) || fs.realpathSync(path.dirname(file)) !== path.dirname(expected)) {
     throw new Error(`Refusing to use a redirected launcher directory: ${path.dirname(file)}`);
   }
@@ -271,13 +291,13 @@ function withLauncherFile(workspace, file, flags, use) {
   }
 }
 
-export function readLauncherFile(workspace, file) {
+export function readLauncherFile(root, file) {
   if (!fs.lstatSync(file, { throwIfNoEntry: false })) return undefined;
-  return withLauncherFile(workspace, file, fs.constants.O_RDONLY, fd => fs.readFileSync(fd, 'utf8'));
+  return withLauncherFile(root, file, fs.constants.O_RDONLY, fd => fs.readFileSync(fd, 'utf8'));
 }
 
-export function writeLauncherFile(workspace, file, content) {
-  withLauncherFile(workspace, file, fs.constants.O_CREAT | fs.constants.O_WRONLY, fd => {
+export function writeLauncherFile(root, file, content) {
+  withLauncherFile(root, file, fs.constants.O_CREAT | fs.constants.O_WRONLY, fd => {
     fs.ftruncateSync(fd, 0);
     fs.writeFileSync(fd, content);
   });
@@ -314,10 +334,9 @@ export function writeAdapters(workspace, configPath, adapted) {
 export async function withCLIOverride(context, local, config, use) {
   if (context.trusted) return use(local, context);
   const { workspace, configDir } = context;
-  // The workspace copy is writable by the container. Serialize the checked object, never reread that copy.
+  // Keep the checked configuration out of the container-writable clone.
   const temp = fs.realpathSync(os.tmpdir());
-  const relative = path.relative(workspace, temp);
-  if (!path.isAbsolute(relative) && relative.split(path.sep)[0] !== '..') {
+  if (!outsideWorkspace(workspace, temp)) {
     throw new Error('Restricted launches require a temporary directory outside the workspace. Set TMPDIR.');
   }
   const dir = fs.mkdtempSync(path.join(temp, 'skills-launcher-'));
@@ -338,7 +357,6 @@ export async function withCLIOverride(context, local, config, use) {
       const ignore = readLauncherFile(workspace, `${original}.dockerignore`);
       if (ignore !== undefined) fs.writeFileSync(`${dockerfile}.dockerignore`, ignore, options);
       build[key] = dockerfile;
-      if (!build.context) build.context = path.dirname(original);
       context = { ...context, privateDockerfile: dockerfile };
     }
     fs.writeFileSync(override, JSON.stringify(snapshot), options);

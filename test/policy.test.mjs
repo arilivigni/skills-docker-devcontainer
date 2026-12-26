@@ -84,7 +84,7 @@ test('restricted bind sources must be the workspace root, not a replaceable desc
       assert.doesNotThrow(() => applyPolicy(config, { ...options, trusted: true }));
     }
   }
-  assert.throws(() => applyPolicy({ build: { context: 'escape/missing' } }, options), /inside the workspace/);
+  assert.throws(() => applyPolicy({ build: { context: 'escape/missing' } }, options), /workspace root/);
 });
 
 test('summary includes every execution surface and escapes control characters', () => {
@@ -104,4 +104,18 @@ test('untrusted build contexts, Dockerfiles and local Features cannot escape the
     { build: { options: ['--secret=id=key,src=/etc/key'] } }, { features: { '../../outside': {} } }]) {
     assert.throws(() => applyPolicy(config, options));
   }
+});
+
+test('explicit and implicit restricted build contexts must resolve to the workspace root', () => {
+  const options = { ...context, configDir: `${context.workspace}/.devcontainer` };
+  for (const config of [{ build: { dockerfile: 'Dockerfile' } }, { dockerFile: 'Dockerfile' },
+    { build: { dockerfile: 'Dockerfile', context: '' } },
+    { build: { dockerfile: '../Dockerfile', context: '../src' } }, { dockerFile: '../Dockerfile', context: '.' }]) {
+    assert.throws(() => applyPolicy(config, options), /workspace root/);
+    assert.deepEqual(applyPolicy(config, { ...options, trusted: true }).config, config);
+  }
+  const modern = applyPolicy({ build: { dockerfile: 'Dockerfile', context: '..' } }, options).config;
+  const legacy = applyPolicy({ dockerFile: '../Dockerfile' }, options).config;
+  assert.equal(modern.build.context, context.workspace);
+  assert.equal(legacy.context, context.workspace);
 });

@@ -101,12 +101,19 @@ export function applyPolicy(config, { trusted, workspace, configDir = workspace,
     }
     if (result.dockerComposeFile) throw new Error('Untrusted Compose configs are blocked: includes, host mounts and privileges cannot be safely validated by this launcher. Review the owner before adding it to SKILLS_TRUSTED_OWNERS.');
     if (result.build?.options?.length) throw new Error('Untrusted build.options are blocked (they can expose host paths, secrets or networks).');
-    const dockerfiles = [result.build?.dockerfile, result.dockerFile].filter(file => file !== privateDockerfile);
-    const sources = [...dockerfiles, result.build?.context, result.context].filter(value => value !== undefined);
-    for (const source of sources) {
-      if (typeof source !== 'string' || !withinWorkspace(path.resolve(configDir, source.replaceAll('${localWorkspaceFolder}', workspace)), workspace)) {
-        throw new Error('Untrusted Dockerfile and build context paths must remain inside the workspace.');
+    const resolve = value => typeof value === 'string' && value.length > 0 &&
+      path.resolve(configDir, value.replaceAll('${localWorkspaceFolder}', workspace));
+    for (const [build, source] of [[result.build, result.build?.dockerfile], [result, result.dockerFile]]) {
+      if (source === undefined && build?.context === undefined) continue;
+      const dockerfile = resolve(source);
+      if (source !== undefined && source !== privateDockerfile && (!dockerfile || !withinWorkspace(dockerfile, workspace))) {
+        throw new Error('Untrusted Dockerfiles must remain inside the workspace.');
       }
+      // Docker resolves the context again at build time. Never pass it a replaceable descendant.
+      const context = (build.context === undefined || build.context === '') && dockerfile
+        ? path.dirname(dockerfile) : resolve(build.context);
+      if (context !== workspace) throw new Error('Untrusted builds must use the workspace root as their build context.');
+      build.context = workspace;
     }
     for (const feature of Object.keys(result.features || {})) {
       if ((feature.startsWith('.') || feature.startsWith('/')) && !withinWorkspace(path.resolve(configDir, feature), workspace)) {

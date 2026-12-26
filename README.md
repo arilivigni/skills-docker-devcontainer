@@ -106,10 +106,14 @@ fails closed. Even with `--trust`:
   its exact absolute path). Use subdirectories through that root mount. A
   running container could replace a separate subdirectory source with a
   symlink before another engine mounts it.
+- Dockerfile builds must use the workspace root as their context. For example,
+  use `"context": ".."` from `.devcontainer/devcontainer.json` or
+  `"context": "${localWorkspaceFolder}"`. Without an explicit context, the
+  Dockerfile must be at the workspace root. The launcher refuses a narrower
+  context rather than silently sending more files to the engine.
 - Duplicate mount fields, named-volume access, elevated privileges,
-  unsafe/unrecognized run arguments, host-environment interpolation
-  (`${localEnv:...}` and `${env:...}`) and
-  external build contexts are blocked. Known privileged Features, such as
+  unsafe/unrecognized run arguments and host-environment interpolation
+  (`${localEnv:...}` and `${env:...}`) are blocked. Known privileged Features, such as
   Docker-in-Docker, are flagged and rejected.
 - Untrusted Compose configs and arbitrary `build.options` are refused because
   their host access cannot be safely established by the static checks.
@@ -130,9 +134,9 @@ token; use the least-privileged credential possible.
 
 ## What the local adapter changes
 
-The JSONC parser supports comments and trailing commas. It writes a generated
-`devcontainer.local.json` **next to** the selected original config and excludes
-it through the cloned repository's `.git/info/exclude`. It refuses to overwrite
+The JSONC parser supports comments and trailing commas. For trusted owners,
+the launcher writes `devcontainer.local.json` **next to** the selected config
+and excludes it through the clone's `.git/info/exclude`. It refuses to overwrite
 tracked files or an unrelated user-owned adapter. Adapter, state and Git
 exclusion writes reject symlinks and redirected directories.
 
@@ -147,14 +151,14 @@ npx --yes @devcontainers/cli up \
 ```
 
 `--override-config` supplies the complete configuration, not a merge. For
-restricted launches, the adjacent file is for inspection only. The launcher
-writes the checked configuration to a private temporary directory outside the
+restricted launches, the launcher skips adjacent files and Git exclusions.
+It writes the checked configuration to a private temporary directory outside the
 workspace and uses it for `read-configuration`, `up` and `exec`, then removes
 it. A running container cannot change that copy through the workspace mount.
 `--config` still points to the original file so relative paths resolve as before.
 For restricted builds, the same temporary directory holds the inspected
-Dockerfile and its optional `.dockerignore`; the build context stays in the
-workspace.
+Dockerfile and its optional `.dockerignore`; the engine receives the absolute
+workspace root as the build context.
 
 The adapter publishes numeric `forwardPorts` and `appPort` using loopback-bound
 TCP ports. Required local ports and explicit `appPort` mappings fail clearly if
@@ -177,10 +181,12 @@ Upstream Compose mounts and explicit publications remain in effect, including
 any non-loopback bindings.
 
 On reuse, the launcher regenerates the adapter from the policy-checked config.
-It caches only a configuration fingerprint and host port numbers in the clone's
-Git directory, separately for each Docker context and endpoint or Podman
-connection. Use `--rebuild` if an existing container's cache is missing,
-outdated or incompatible.
+It caches only a configuration fingerprint and host port numbers. Each cache
+is specific to a workspace and a Docker context/endpoint or Podman connection.
+Trusted launches use the clone's Git directory. Restricted launches use
+`~/.skills-docker-devcontainer` (private, mode `0700`, outside the clone) so
+a running container cannot redirect launcher writes. Use `--rebuild` if an
+existing container's cache is missing, outdated or incompatible.
 
 Container environment parity adds `GITHUB_REPOSITORY`, `GITHUB_SERVER_URL`,
 `RepositoryName`, and `GITHUB_USER` when authenticated `gh` supplies it.

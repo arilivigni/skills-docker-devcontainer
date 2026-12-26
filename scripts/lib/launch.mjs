@@ -31,7 +31,8 @@ Bare names use owner "skills"; HTTPS /tree/<ref> and SSH clone URLs work.
 
 SKILLS_TRUSTED_OWNERS=skills,arilivigni replaces the default owner allowlist.
 Review code before trusting it. --trust alone never enables host initialization,
-privileges, bind mounts other than the workspace root, or automatic token forwarding.
+privileges or automatic token forwarding. Restricted bind sources and build
+contexts must be the workspace root.
 Setup and engine differences: docs/container-engines.md`;
 
 async function main() {
@@ -98,7 +99,8 @@ async function main() {
   command('npx', ['--version']);
   const engine = engineSettings(options.engine);
   engine.env.COMPOSE_PROJECT_NAME = composeProject(workspace, repository.slug);
-  const stateFile = statePath(workspace, engine);
+  const stateFile = statePath(policyContext, engine);
+  const stateRoot = policy.trusted ? workspace : path.dirname(stateFile);
   const existing = managedContainers(engine, workspace, repository.slug);
   if (existing.length && options.rebuild) {
     // Free our own published ports before availability checks. Never touch other containers.
@@ -110,19 +112,19 @@ async function main() {
     trusted: policy.trusted, forwardToken: policy.forwardToken })).digest('hex');
   let cachedHosts;
   if (existing.length && !options.rebuild) {
-    const text = readLauncherFile(workspace, stateFile);
+    const text = readLauncherFile(stateRoot, stateFile);
     const previous = text === undefined ? undefined : JSON.parse(text);
     if (previous?.fingerprint !== fingerprint || !Array.isArray(previous.cachedHosts)) {
       throw new Error('Configuration, trust policy or cached ports changed for an existing container. Use --rebuild to apply it.');
     }
     cachedHosts = previous.cachedHosts;
   }
-  // The container can write workspace state. Never load executable configuration from it.
+  // Never load executable configuration from cached state.
   const adapted = await adaptConfig(checked.config, { repository, user, composePorts, cachedHosts });
   for (const warning of adapted.warnings) console.warn(`WARNING: ${warning}`);
-  const local = writeAdapters(workspace, source.absolute, adapted);
+  const local = policy.trusted ? writeAdapters(workspace, source.absolute, adapted) : undefined;
   const state = { fingerprint, cachedHosts: adapted.ports.map(port => port.host) };
-  writeLauncherFile(workspace, stateFile, JSON.stringify(state, null, 2) + '\n');
+  writeLauncherFile(stateRoot, stateFile, JSON.stringify(state, null, 2) + '\n');
   let token;
   if (policy.forwardToken) token = process.env.GH_TOKEN || (useGh ? command('gh', ['auth', 'token']) : undefined);
   if (policy.forwardToken && !token) console.warn('WARNING: no GH_TOKEN/gh credential available; token will not be forwarded.');

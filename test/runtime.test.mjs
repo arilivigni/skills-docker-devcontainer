@@ -113,6 +113,8 @@ test('noninteractive untrusted launch refuses before engine execution or adapter
 
 function restrictedLauncher(t, { shell = false } = {}) {
   const { dir, file } = workspace(t);
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'skills-home-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   fs.writeFileSync(file, JSON.stringify({ image: 'example.invalid/base', forwardPorts: [3000] }));
   const stub = (name, script) => fs.writeFileSync(path.join(dir, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
   stub('gh', 'exit 1');
@@ -123,16 +125,59 @@ function restrictedLauncher(t, { shell = false } = {}) {
     info|rm) exit 0 ;;
     *) exit 1 ;;
   esac`);
-  stub('npx', `if [ "$3" = read-configuration ]; then echo '{"mergedConfiguration":{}}'; fi`);
-  const env = { PATH: `${dir}${path.delimiter}${process.env.PATH}` };
+  stub('npx', `if [ "$3" = read-configuration ]; then echo '{"mergedConfiguration":{}}'
+    elif [ "$3" = up ]; then cat "$9" > "$HOME/last-override"; fi`);
+  const env = { HOME: home, PATH: `${dir}${path.delimiter}${process.env.PATH}` };
   const run = (context, existing = '', ...args) => spawnSync('/bin/bash',
     [launch, 'not-trusted/fixture', '--dir', dir, '--trust', ...(shell ? [] : ['--no-shell']), ...args], {
       encoding: 'utf8', env: { ...env, TEST_CONTEXT: context, TEST_CONTAINER: existing },
     });
-  const stateFiles = () => fs.readdirSync(path.join(dir, '.git')).filter(name => name.startsWith('skills-launcher-'))
-    .map(name => path.join(dir, '.git', name));
-  return { dir, file, run, stateFiles, stub, env };
+  const cache = path.join(home, '.skills-docker-devcontainer');
+  const stateFiles = () => fs.readdirSync(cache).filter(name => name.startsWith('skills-launcher-'))
+    .map(name => path.join(cache, name));
+  const lastOverride = () => JSON.parse(fs.readFileSync(path.join(home, 'last-override'), 'utf8'));
+  return { dir, file, run, stateFiles, stub, env, lastOverride };
 }
+
+test('restricted launches keep state, adapters and Git exclusions out of container-writable paths', t => {
+  const { dir, file, run, stateFiles, env } = restrictedLauncher(t);
+  const info = path.join(dir, '.git', 'info');
+  const original = path.join(dir, '.git', 'old-info');
+  if (fs.existsSync(info)) fs.renameSync(info, original);
+  fs.symlinkSync(workspace(t).dir, info, 'dir');
+  const result = run('desktop');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fs.existsSync(path.join(path.dirname(file), 'devcontainer.local.json')), false);
+  assert.equal(fs.existsSync(path.join(info, 'exclude')), false);
+  assert.ok(!fs.readdirSync(path.join(dir, '.git')).some(file => file.startsWith('skills-launcher-')));
+  const [state] = stateFiles();
+  assert.equal(fs.statSync(path.dirname(state)).mode & 0o077, 0);
+  assert.equal(fs.statSync(state).mode & 0o077, 0);
+  const second = restrictedLauncher(t);
+  second.env.HOME = env.HOME;
+  const other = second.run('desktop');
+  assert.equal(other.status, 0, other.stderr);
+  assert.equal(stateFiles().length, 2);
+});
+
+test('restricted launches refuse shared, redirected or workspace-mounted state storage', t => {
+  const { dir, env, run } = restrictedLauncher(t);
+  const storage = path.join(env.HOME, '.skills-docker-devcontainer');
+  fs.mkdirSync(storage);
+  fs.chmodSync(storage, 0o755);
+  const shared = run('desktop');
+  assert.equal(shared.status, 1);
+  assert.match(shared.stderr, /private state directory/);
+  fs.rmdirSync(storage);
+  fs.symlinkSync(dir, storage, 'dir');
+  for (const home of [env.HOME, dir]) {
+    env.HOME = home;
+    const result = run('desktop');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /private state directory/);
+  }
+  assert.equal(fs.existsSync(path.join(dir, '.skills-docker-devcontainer')), false);
+});
 
 test('restricted Dockerfile builds check raw base image labels before the CLI can substitute them', t => {
   const { dir, file, run, stub } = restrictedLauncher(t);
@@ -195,11 +240,11 @@ test('restricted builds refuse Dockerfiles with an unresolved base image', t => 
 });
 
 test('reuse regenerates the restricted adapter and keeps allocations separate by Docker context', t => {
-  const { file, run, stateFiles } = restrictedLauncher(t);
+  const { run, stateFiles, lastOverride } = restrictedLauncher(t);
   const adapter = (context, existing) => {
     const result = run(context, existing);
     assert.equal(result.status, 0, result.stderr);
-    return parseJSONC(fs.readFileSync(path.join(path.dirname(file), 'devcontainer.local.json'), 'utf8'));
+    return lastOverride();
   };
   const first = adapter('desktop|unix:///desktop.sock');
   const [stateFile] = stateFiles();
@@ -214,11 +259,10 @@ test('reuse regenerates the restricted adapter and keeps allocations separate by
 });
 
 test('restricted reuse isolates all CLI reads from changes to the adjacent adapter', t => {
-  const { dir, file, run } = restrictedLauncher(t, { shell: true });
+  const { dir, file, run, lastOverride } = restrictedLauncher(t, { shell: true });
   const first = run('desktop');
   assert.equal(first.status, 0, first.stderr);
-  const local = path.join(path.dirname(file), 'devcontainer.local.json');
-  const expected = parseJSONC(fs.readFileSync(local, 'utf8'));
+  const expected = lastOverride();
   fs.writeFileSync(path.join(dir, 'npx'), `#!/usr/bin/env node
 const fs = require('node:fs');
 const path = require('node:path');
@@ -285,7 +329,7 @@ test('rebuild never follows a symlink in place of launcher state', t => {
 test('Podman state follows the selected connection, its URI and the configured default', t => {
   const { dir } = workspace(t);
   fs.writeFileSync(path.join(dir, 'podman'), '#!/bin/sh\necho "$TEST_CONNECTIONS"\n', { mode: 0o755 });
-  const key = (active, env = {}, uri = 'unix:///one.sock') => statePath(dir, { dockerPath: 'podman',
+  const key = (active, env = {}, uri = 'unix:///one.sock') => statePath({ workspace: dir, trusted: true }, { dockerPath: 'podman',
     env: { PATH: dir, TEST_CONNECTIONS: JSON.stringify([
       { Name: 'one', URI: uri, Default: active === 'one' },
       { Name: 'two', URI: 'unix:///two.sock', Default: active === 'two' },
