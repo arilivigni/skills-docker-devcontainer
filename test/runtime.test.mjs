@@ -464,6 +464,24 @@ test('restricted builds refuse Dockerfiles with an unresolved base image', t => 
   assert.match(result.stderr, /literal FROM/);
 });
 
+test('Colima preflight and cleanup use the selected socket without an inherited Docker context', t => {
+  const { env, run, stub } = restrictedLauncher(t);
+  env.DOCKER_CONTEXT = 'desktop-linux';
+  const log = path.join(env.HOME, 'targets');
+  const record = `printf '%s|%s|%s\\n' "$1" "$DOCKER_CONTEXT" "$DOCKER_HOST" >> "$HOME/targets"`;
+  stub('colima', record);
+  stub('docker', `${record}\nif [ "$1" = ps ]; then echo fixture; fi`);
+  for (const host of [undefined, 'unix:///custom/colima.sock']) {
+    if (host) env.DOCKER_HOST = host;
+    const socket = host || `unix://${env.HOME}/.colima/default/docker.sock`;
+    fs.writeFileSync(log, '');
+    const result = run('desktop', '', '--engine', 'colima', '--down');
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'),
+      ['status', 'info', 'ps', 'ps', 'rm'].map(action => `${action}||${socket}`));
+  }
+});
+
 test('reuse regenerates the restricted adapter and keeps allocations separate by Docker context', t => {
   const { run, stateFiles, lastOverride } = restrictedLauncher(t);
   const adapter = (context, existing) => {

@@ -123,8 +123,9 @@ export function engineSettings(engine, env = process.env) {
   const childEnv = { ...env };
   try {
     if (engine === 'colima') {
-      command('colima', ['status']);
+      delete childEnv.DOCKER_CONTEXT;
       if (!childEnv.DOCKER_HOST) childEnv.DOCKER_HOST = `unix://${path.join(os.homedir(), '.colima/default/docker.sock')}`;
+      command('colima', ['status'], { env: childEnv });
     }
     command(dockerPath, ['info'], { env: childEnv });
   } catch (error) {

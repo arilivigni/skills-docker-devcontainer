@@ -305,8 +305,10 @@ These alternatives were **not run on the validation Mac**:
 | [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/) | Select the **Moby/dockerd** engine, not containerd-only mode; verify the selected Docker context with `docker info`, then use `--engine docker`. |
 | [OrbStack](https://docs.orbstack.dev/install) | Verify its Docker context with `docker info`, then use `--engine docker`. [Free use is personal and non-commercial only](https://orbstack.dev/pricing); business/commercial use requires a paid license. |
 
-The launcher honors `DOCKER_HOST` and the Docker CLI's current context; it does
-not globally change contexts. Colima and Rancher Desktop are open-source
+`--engine docker` honors the Docker CLI's normal host and context selection.
+`--engine colima` clears `DOCKER_CONTEXT` in child processes so only the
+selected socket is passed to preflight, launch, rebuild and cleanup commands.
+Neither mode changes your global context. Colima and Rancher Desktop are open-source
 alternatives; Docker Desktop and OrbStack have the separate licensing conditions
 described above.
 
