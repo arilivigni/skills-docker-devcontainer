@@ -115,9 +115,10 @@ connect_info() { # connect_info [password]
   echo "  User:     $RDP_USER"
   if [ -n "${1:-}" ]; then
     echo "  Password: $1"
-    echo "  (shown once and not stored; change it after logging in with: passwd)"
+    echo "  (printed only on first launch; the guest's cloud-init data retains the initial password in plaintext)"
+    echo "  Change it after logging in with: passwd"
   else
-    echo "  Password: the one printed by '$0 up' (not stored); set a new one with:"
+    echo "  Password: not displayed here; use the password printed on first launch or reset it with:"
     echo "            multipass exec $NAME -- sudo passwd $RDP_USER"
   fi
   cat <<EOF

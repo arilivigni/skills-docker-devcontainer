@@ -117,8 +117,9 @@ desktop plus `xrdp` and connect with an RDP client. `up.sh` does that with cloud
    effort; sign-in needs a browser) and the Copilot `.deb` that matches the guest architecture
    (`dpkg --print-architecture`: `arm64` uses `linux-arm64`, `amd64` uses `linux-x64`). `up`
    waits for cloud-init, then prints the RDP details **once**, including a random password
-   generated for this run (never hard-coded). The password is also in the instance's
-   cloud-init data; change it after you log in with `passwd`. Lost it? `multipass exec <name> -- sudo passwd ubuntu`.
+   generated for this run (never hard-coded). The guest's cloud-init data retains the initial
+   password in plaintext; change the login password after you log in with `passwd`.
+   Lost it? `multipass exec <name> -- sudo passwd ubuntu`.
    If the cloud-init check fails, `up` still prints the connection details but exits nonzero.
 5. Connect with the RDP client: host = the IP from `multipass info` (`vm/multipass/up.sh
    connect-info` prints it; it can change after a restart), port `3389`, user `ubuntu`, and
