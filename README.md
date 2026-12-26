@@ -276,10 +276,21 @@ Python CDN failure, and does not establish default-image compatibility.
 Repair registry connectivity and rerun before claiming a default pass.
 Never disable TLS verification to make a pilot pass.
 
+**Restricted launch check (2026-12-26):** With Docker Engine 29.10.2 on Docker
+Desktop (Linux/ARM64) and Dev Containers CLI 0.92.0, a local Git fixture used the cached
+`mcr.microsoft.com/devcontainers/base:jammy` image. The source config had
+`initializeCommand: ["/usr/bin/false"]`. Startup succeeded with the private
+override and no adjacent adapter. The container's `postCreateCommand` verified
+`${localWorkspaceFolderBasename}` substitution, `GITHUB_REPOSITORY` and the
+absence of a host-supplied dummy `GH_TOKEN`. It ran as `vscode`, the user
+specified by the image metadata. A second launch reused the same container.
+Changing the local origin to an allowlisted repository was refused; after
+restoring the origin, `--down` removed the fixture container.
+
 Also verified: non-`skills` API inspection and non-interactive refusal using
-`microsoft/vscode-remote-try-node`; a synthetic restricted fixture with no host
-initializer or token; Compose environment, sidecar ports, existing publications,
-no-cache rebuild and scoped cleanup; macOS Bash 3.2 and Linux Bash 5 unit tests.
+`microsoft/vscode-remote-try-node`; Compose environment, sidecar ports, existing
+publications, no-cache rebuild and scoped cleanup; macOS Bash 3.2 and Linux Bash
+5 unit tests.
 All pilot containers and disposable workspaces were cleaned up.
 Podman 6.2.1's client was present but had no reachable engine; only its
 engine-specific failure guidance was exercised. Colima was not installed.
@@ -305,10 +316,11 @@ using `scripts/list-exercises.sh --devcontainer --json`, then starts each on an
 isolated Docker runner without forwarding a repository token. A separate
 issue-writing job keeps one regression issue open until all expected results
 are downloaded and no non-heavy checks fail. Universal-image failures are
-recorded as best-effort. Discovery found 23 configs during local validation,
-not a fixed catalog. Discovery, startup and issue reporting need GitHub Actions
-to run: workflow YAML parsed and passed actionlint locally, but the scheduled
-workflow was not executed end to end.
+recorded as best-effort. Local discovery on 2026-12-26 returned 23 distinct
+matrix entries, including two heavy configs, not a fixed catalog. The workflows
+passed actionlint, but the scheduled startup and issue-reporting jobs have not
+run end to end. Scheduled and manual dispatch require the workflow on the
+default branch.
 
 ## Limitations
 
