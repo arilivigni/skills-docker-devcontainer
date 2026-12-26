@@ -97,16 +97,16 @@ desktop plus `xrdp` and connect with an RDP client. `up.sh` does that with cloud
 1. Install Multipass (not done by the script; macOS 14 or newer, may ask for your admin password):
    `brew install --cask multipass`.
 2. Install an RDP client: Microsoft Remote Desktop / Windows App from the Mac App Store (free).
-3. Create the VM:
+3. Choose **one** command to create the VM (Ubuntu 24.04, 4 CPUs, 8 GB RAM, 40 GB disk by default):
 
    ```bash
-   vm/multipass/up.sh -h                  # all options
-   vm/multipass/up.sh up                  # Ubuntu 24.04, 4 CPUs, 8 GB RAM, 40 GB disk
-   vm/multipass/up.sh up --with-docker    # or --with-podman (mutually exclusive)
+   vm/multipass/up.sh up                  # without a container engine
+   vm/multipass/up.sh up --with-docker    # with Docker
+   vm/multipass/up.sh up --with-podman    # with Podman
    ```
 
-   Flags: `--name`, `--cpus`, `--memory <gb>`, `--disk <gb>`, `--with-docker`, `--with-podman`,
-   `--yes`, `--dry-run`. Subcommands: `up`, `down`, `delete`, `status`, `connect-info`.
+   Engine flags only apply on first launch. Running `up` again starts an existing VM if needed;
+   it does not install or switch engines. Run `vm/multipass/up.sh -h` for all options.
    Names must contain only letters, digits, and hyphens, start with a letter, and end with a letter or digit.
    `up --dry-run` prints the `multipass launch` command and the rendered
    [`cloud-init.yaml`](../vm/multipass/cloud-init.yaml) without launching anything.
@@ -117,6 +117,7 @@ desktop plus `xrdp` and connect with an RDP client. `up.sh` does that with cloud
    waits for cloud-init, then prints the RDP details **once**, including a random password
    generated for this run (never hard-coded). The password is also in the instance's
    cloud-init data; change it after you log in with `passwd`. Lost it? `multipass exec <name> -- sudo passwd ubuntu`.
+   If the cloud-init check fails, `up` still prints the connection details but exits nonzero.
 5. Connect with the RDP client: host = the IP from `multipass info` (`vm/multipass/up.sh
    connect-info` prints it; it can change after a restart), port `3389`, user `ubuntu`, and
    accept the self-signed certificate warning. The xrdp session starts XFCE (`~/.xsession`

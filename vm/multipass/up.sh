@@ -20,7 +20,7 @@
 #   --with-docker    install Docker Engine from Docker's apt repository and add
 #                    the ubuntu user to the docker group
 #   --with-podman    install Podman from Ubuntu's package
-#                    (--with-docker and --with-podman are mutually exclusive)
+#                    (choose one on first launch; neither changes an existing VM)
 #   -y, --yes        do not ask for confirmation
 #   -n, --dry-run    show the launch command and rendered cloud-init; run nothing
 #   -h, --help       show this help
@@ -131,7 +131,7 @@ EOF
 }
 
 cmd_up() {
-  local password rc=0 state
+  local password launch_rc=0 provision_rc=0 state
   check_host; require_multipass
   if [ "$DRY_RUN" != 1 ] && instance_exists; then
     state=$(instance_state)
@@ -149,11 +149,11 @@ cmd_up() {
   if grep -Eq '__(PASSWORD|CONTAINER_ENGINE)__' "$CFG"; then die "cloud-init placeholders were not replaced"; fi
 
   run multipass launch "$IMAGE" --name "$NAME" --cpus "$CPUS" --memory "${MEMORY_GB}G" \
-    --disk "${DISK_GB}G" --cloud-init "$CFG" --timeout "$LAUNCH_TIMEOUT" || rc=$?
-  case "$rc" in
+    --disk "${DISK_GB}G" --cloud-init "$CFG" --timeout "$LAUNCH_TIMEOUT" || launch_rc=$?
+  case "$launch_rc" in
     0) ;;
     75) warn "multipass timed out waiting for first boot; cloud-init may still be running" ;;
-    *) die "multipass launch failed (exit $rc)" ;;
+    *) die "multipass launch failed (exit $launch_rc)" ;;
   esac
 
   if [ "$DRY_RUN" = 1 ]; then
@@ -162,9 +162,12 @@ cmd_up() {
   fi
 
   echo "Waiting for cloud-init to finish (desktop, xrdp and app install)..."
-  multipass exec "$NAME" -- cloud-init status --wait \
-    || warn "cloud-init reported a problem; inspect: multipass exec $NAME -- sudo tail -n 100 /var/log/cloud-init-output.log"
+  multipass exec "$NAME" -- cloud-init status --wait || provision_rc=$?
+  if [ "$provision_rc" -ne 0 ]; then
+    warn "cloud-init check failed (exit $provision_rc); inspect: multipass exec $NAME -- sudo tail -n 100 /var/log/cloud-init-output.log"
+  fi
   connect_info "$password"
+  return "$provision_rc"
 }
 
 cmd_down() { require_multipass; run multipass stop "$NAME"; }
