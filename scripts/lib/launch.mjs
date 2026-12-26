@@ -7,7 +7,8 @@ import { parseArgs, resolveInput, workspacePath } from './resolver.mjs';
 import { parseConfigObject, mergePatch } from './jsonc.mjs';
 import { trustedOwners, trustDecision, applyPolicy, summary } from './policy.mjs';
 import { adaptConfig } from './adapter.mjs';
-import { command, hostPath, githubCLI, authenticatedGh, remoteConfig, fetchWorkspace, verifyWorkspaceOrigin, localConfig,
+import { command, hostPath, githubCLI, authenticatedGh, remoteConfig, fetchWorkspace, verifyWorkspaceOrigin,
+  checkWorkspaceIdentity, localConfig,
   readLauncherFile, writeLauncherFile, engineSettings, cliSettings, managedContainers, writeAdapters, withCLIOverride, runCLI,
   statePath, composeProject, composePublications, inspectMetadata } from './runtime.mjs';
 
@@ -19,8 +20,8 @@ Bare names use owner "skills"; HTTPS /tree/<ref> and SSH clone URLs work.
   --dir <path>             Workspace (default: workspaces/<owner>/<repo>)
   --engine docker|podman|colima
   --config-name <name>     Choose .devcontainer/<name>/devcontainer.json
-  --trust                 Consent to run this owner; restrictions still apply
-  --forward-token         Explicitly allow GH_TOKEN for an untrusted owner
+  --trust                 Consent to restricted execution of a reviewed workspace
+  --forward-token         Explicitly allow GH_TOKEN for a restricted launch
   --dry-run               GitHub API inspection only: no clone or execution
   --override              Apply optional overrides/<repo>.json merge patch
   --override-file <path>  Apply an explicit local JSONC merge patch
@@ -30,9 +31,10 @@ Bare names use owner "skills"; HTTPS /tree/<ref> and SSH clone URLs work.
   -h, --help              Show help
 
 SKILLS_TRUSTED_OWNERS=skills,arilivigni replaces the default owner allowlist.
-Review code before trusting it. --trust alone never enables host initialization,
-privileges or automatic token forwarding. Restricted launches require published
-Features, workspace-root binds and build contexts, and Linux tools in WSL on Windows.
+Only launcher-verified clones can use owner trust. Review code before using
+--trust; it never enables host initialization, privileges or automatic token
+forwarding. Restricted launches require published Features, workspace-root
+binds and build contexts. On Windows, use Linux tools in WSL.
 Setup and engine differences: docs/container-engines.md`;
 
 async function main() {
@@ -46,7 +48,10 @@ async function main() {
   // All host tools, including Git and gh before consent, inherit this search path.
   process.env.PATH = hostPath(workspace);
   if (options.down) {
-    if (existingWorkspace) verifyWorkspaceOrigin(workspace, repository.slug);
+    if (existingWorkspace) {
+      verifyWorkspaceOrigin(workspace, repository.slug);
+      checkWorkspaceIdentity(workspace, repository.slug);
+    }
     const engine = engineSettings(options.engine);
     const ids = managedContainers(engine, workspace, repository.slug);
     console.log(`Remove launcher-managed containers for ${repository.slug} in ${workspace}: ${ids.length}. Workspace and volumes are kept.`);
@@ -55,10 +60,12 @@ async function main() {
   }
   const useGh = authenticatedGh();
   let source;
+  let verified;
   if (options.dryRun) source = await remoteConfig(repository, options.configName, useGh);
   else {
     command('git', ['--version']);
     workspace = await fetchWorkspace(repository, workspace, useGh);
+    verified = checkWorkspaceIdentity(workspace, repository.slug);
     source = localConfig(workspace, options.configName);
   }
   if (source.relative === undefined) { console.log(`${repository.slug}: no devcontainer config; this exercise needs no local environment.`); return; }
@@ -68,7 +75,11 @@ async function main() {
     config = mergePatch(config, parseConfigObject(fs.readFileSync(file, 'utf8'), file));
     console.log(`Explicit local override: ${file}`);
   }
-  let policy = trustDecision(repository.owner, { owners: trustedOwners(process.env.SKILLS_TRUSTED_OWNERS),
+  const owners = trustedOwners(process.env.SKILLS_TRUSTED_OWNERS);
+  if (!options.dryRun && !verified && owners.includes(repository.owner.toLowerCase())) {
+    console.warn('WARNING: This clone is unverified or was opened under restrictions. Review it before consenting or use a new --dir for a fresh clone.');
+  }
+  let policy = trustDecision(repository.owner, { owners: options.dryRun || verified ? owners : [],
     consent: options.trust, forwardToken: options.forwardToken });
   console.log(`Config: ${source.relative}\n${summary(config, repository, policy)}`);
   let checked;
@@ -87,11 +98,8 @@ async function main() {
     console.log('Dry run only: no files cloned or written, no engine or lifecycle commands executed.');
     return;
   }
-  if (!policy.trusted && typeof process.getuid !== 'function') {
-    throw new Error('Restricted launches require POSIX file ownership. On Windows, use WSL with Linux-installed Node.js, npx, Git and Bash.');
-  }
   if (!policy.allowed) {
-    if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error(`Owner ${repository.owner} is not trusted. Non-interactive execution refused; obtain consent then use --trust.`);
+    if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error(`This workspace for ${repository.slug} is not trusted. Non-interactive execution refused; obtain consent then use --trust.`);
     const prompt = createInterface({ input: process.stdin, output: process.stdout });
     try {
       const answer = await prompt.question(`Run code from ${repository.owner} under the restrictions above? Type "${repository.owner}" to consent: `);
@@ -101,7 +109,7 @@ async function main() {
   }
   const engine = engineSettings(options.engine);
   engine.env.COMPOSE_PROJECT_NAME = composeProject(workspace, repository.slug);
-  const stateFile = statePath(policyContext, engine);
+  const stateFile = statePath({ ...policyContext, slug: repository.slug }, engine);
   const stateRoot = policy.trusted ? workspace : path.dirname(stateFile);
   const cli = cliSettings(engine, policyContext, policy.trusted ? root : stateRoot);
   command('npx', ['--version'], cli);

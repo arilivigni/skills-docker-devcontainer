@@ -11,8 +11,8 @@ Their Actions workflows still run on GitHub, not inside the local container.
 ## Quick start
 
 Install Git, Node.js 20+ with `npx`, and Bash (macOS Bash 3.2 is supported).
-On Windows, run the launcher in WSL with Linux-installed tools. Restricted
-launches need POSIX file ownership, which native Windows Node.js lacks.
+On Windows, run the launcher in WSL with Linux-installed tools. Workspace
+records need POSIX file ownership, which native Windows Node.js lacks.
 GitHub CLI is optional for public clones, and required for listing exercises.
 Choose one engine; see the full [installation and setup guide](docs/container-engines.md)
 for macOS, Windows/WSL and Linux, licensing, resources, sockets and troubleshooting.
@@ -58,8 +58,8 @@ query strings, percent-encoded refs and non-GitHub hosts are not supported.
 | `--engine docker\|podman\|colima` | Select the engine; Docker is the default |
 | `--config-name <name>` | Select `.devcontainer/<name>/devcontainer.json` |
 | `--dry-run` | Inspect through the GitHub API; no clone, generated files, engine, or upstream code execution |
-| `--trust` | Consent to restricted execution for this owner; does not make the owner trusted |
-| `--forward-token` | Explicitly allow credentials for an otherwise-untrusted owner |
+| `--trust` | Consent to restricted execution after review; does not grant owner trust |
+| `--forward-token` | Explicitly allow credentials for a restricted launch |
 | `--override` | Opt in to `overrides/<repo>.json`, regardless of owner |
 | `--override-file <path>` | Opt in to your own local JSONC merge patch |
 | `--no-shell` | Start without opening Bash in the container |
@@ -83,7 +83,8 @@ named configs require `--config-name` and print the choices. If no config file
 exists, the launcher exits successfully. A selected config must be a JSONC
 object; `null` and other scalar values are errors, not missing files.
 
-`--down` checks the origin of an existing workspace before removing containers.
+`--down` checks the origin and recorded repository of an existing workspace
+before removing containers.
 Compose projects are scoped to both the workspace path and the repository.
 Cleanup keeps your workspace, images, volumes and networks. Remove disposable
 workspaces yourself only after saving your work. Do not run a global Docker prune.
@@ -95,17 +96,25 @@ lifecycle commands, mounts, run arguments, ports and privileged requirements.
 **These are executable programs, not a security sandbox.** Review the repository,
 Dockerfiles, images, Features and scripts before consenting.
 
-Only `skills` is trusted by default. You can replace the owner allowlist:
+Only `skills` is on the default owner allowlist. You can replace it:
 
 ```bash
 SKILLS_TRUSTED_OWNERS=skills,arilivigni scripts/launch.sh arilivigni/my-exercise
 ```
 
-For other owners, type the owner name at the interactive prompt or, after
-reviewing and consenting, supply `--trust`. Non-interactive execution otherwise
+Owner trust applies only to a clone the launcher acquired and can still
+identify. A matching Git origin alone isn't proof: the container can edit it.
+Manually cloned, unverified and previously restricted workspaces stay
+restricted even if you later allowlist the owner. Use a **new `--dir`** for
+a fresh clone with owner trust. Changing a recorded workspace's repository
+is refused, even with `--trust` or `--rebuild`. `--dry-run` inspects the
+remote configuration, not your local clone.
+
+For a restricted launch, review the code and type the owner name at the
+interactive prompt or supply `--trust`. Non-interactive execution otherwise
 fails closed. Even with `--trust`:
 
-- `initializeCommand` is removed from the local adapter. For trusted owners it
+- `initializeCommand` is removed from the local adapter. For trusted launches it
   remains enabled, with a warning that it executes **on the host**.
 - Bind mounts may use only the workspace root (`${localWorkspaceFolder}` or
   its exact absolute path). Use subdirectories through that root mount. A
@@ -135,7 +144,7 @@ fails closed. Even with `--trust`:
 Install host tools outside the exercise clone. Before running Node or other
 host commands, both scripts exclude the destination (including symlinked
 owners and repositories under the default `workspaces` directory), enclosing
-checkouts, previously mounted restricted workspaces, relative entries and
+checkouts, recorded workspaces, relative entries and
 `node_modules/.bin` from `PATH`. This also applies to
 `--dry-run`. Use a normalized `--dir` path: `../new-clone` works, but
 `missing/../clone` is refused if `missing` doesn't exist.
@@ -144,9 +153,9 @@ Even with `--dir .`, `npx` runs outside the clone so it doesn't use the
 exercise's npm configuration or local CLI package. Trusted launches use the
 launcher's checkout; restricted launches use the private state directory.
 
-For trusted owners, the launcher passes an existing `GH_TOKEN` or the credential
+For trusted launches, the launcher passes an existing `GH_TOKEN` or the credential
 from `gh auth token --hostname github.com` using the CLI's `--remote-env`.
-For other owners this happens only with `--forward-token`, separately from
+For restricted launches this happens only with `--forward-token`, separately from
 execution consent. No token is written into
 the generated config. Lifecycle commands can read and exfiltrate a forwarded
 token; use the least-privileged credential possible.
@@ -154,14 +163,14 @@ token; use the least-privileged credential possible.
 ## What the local adapter changes
 
 The JSONC parser supports comments with LF, CRLF or CR line endings and
-trailing commas. For trusted owners,
+trailing commas. For trusted launches,
 the launcher writes `devcontainer.local.json` **next to** the selected config
 and excludes it through the clone's `.git/info/exclude`. It refuses to overwrite
 tracked files or an unrelated user-owned adapter. Adapter, state and Git
 exclusion writes reject symlinks and redirected directories.
 
 The initial Mac spike discovered that CLI 0.92 rejects
-`--config devcontainer.local.json`. For trusted owners the launcher uses:
+`--config devcontainer.local.json`. For trusted launches the launcher uses:
 
 ```bash
 npx --yes @devcontainers/cli up \
@@ -205,7 +214,7 @@ static service environment values and publish ports. Values in `containerEnv`
 that contain `$` stay in the Dev Containers CLI configuration. This lets the
 CLI resolve `${localEnv:NAME}` and workspace references while keeping literal
 `$NAME` text out of Compose's host-variable interpolation.
-For trusted owners, the port check expands workspace and
+For trusted launches, the port check expands workspace and
 `${localEnv:NAME}` / `${env:NAME:default}` references in Compose file paths.
 Upstream Compose mounts and explicit publications remain in effect, including
 any non-loopback bindings. When Compose assigns a host port dynamically
@@ -218,10 +227,13 @@ It caches only a configuration fingerprint and host port numbers. Each cache
 is specific to a workspace and a Docker context/endpoint or Podman connection.
 Trusted launches use the clone's Git directory. Restricted launches use
 `~/.skills-docker-devcontainer` (private, mode `0700`, outside the clone) so
-a running container cannot redirect launcher writes. Before starting a
-restricted container, the launcher also records its canonical workspace path
-in a private `workspace-*.root` file there. Both scripts use these records
-even if the container changes or removes `.git`. Keep the records while
+a running container cannot redirect launcher writes.
+
+Private `workspace-*.root` files there bind each canonical workspace path to
+its GitHub repository. A launcher-created clone also has a directory identity
+that is cleared before restricted startup. Older path-only records still
+protect executable lookup but never grant owner trust. Both scripts use the
+records even if the container changes or removes `.git`. Keep them while
 the workspaces exist, including after `--down`.
 
 In WSL, keep your home directory on the Linux filesystem. Use `--rebuild` if an

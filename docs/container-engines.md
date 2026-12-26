@@ -22,7 +22,7 @@ bash --version
 ```
 
 On Windows, run these scripts in **WSL** with Linux-installed Git, Node.js,
-`npx` and Bash. Restricted launches require POSIX file ownership and a private
+`npx` and Bash. Workspace records require POSIX file ownership and a private
 state directory under your Linux home directory. Git Bash with native Windows
 Node.js cannot provide these checks, even with `--trust`. Verify the tools
 and engine connection inside the WSL distribution you will use.

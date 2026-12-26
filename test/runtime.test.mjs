@@ -115,7 +115,7 @@ test('noninteractive untrusted launch refuses before engine execution or adapter
 });
 
 function restrictedLauncher(t, { shell = false, inClone = false } = {}) {
-  const { dir, file } = workspace(t);
+  const { dir, file, git } = workspace(t);
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'skills-home-'));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   fs.writeFileSync(file, JSON.stringify({ image: 'example.invalid/base', forwardPorts: [3000] }));
@@ -139,8 +139,82 @@ function restrictedLauncher(t, { shell = false, inClone = false } = {}) {
   const stateFiles = () => fs.readdirSync(cache).filter(name => name.startsWith('skills-launcher-'))
     .map(name => path.join(cache, name));
   const lastOverride = () => JSON.parse(fs.readFileSync(path.join(home, 'last-override'), 'utf8'));
-  return { dir, file, run, stateFiles, stub, env, lastOverride };
+  return { dir, file, git, run, stateFiles, stub, env, lastOverride };
 }
+
+test('a recorded workspace cannot change its repository by changing the local origin', t => {
+  const { dir, git, run, env } = restrictedLauncher(t);
+  const first = run('desktop');
+  assert.equal(first.status, 0, first.stderr);
+  git(['remote', 'set-url', 'origin', 'https://github.com/skills/fixture.git']);
+  for (const args of [['--trust', '--rebuild', '--no-shell'], ['--down']]) {
+    const result = spawnSync(launch, ['skills/fixture', '--dir', dir, ...args], { env, encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /workspace.*identity.*--dir/i);
+    assert.doesNotMatch(result.stdout, /Owner policy: trusted/);
+  }
+});
+
+test('unverified and legacy workspaces require restricted consent even for an allowlisted owner', t => {
+  const { dir, env, file, run, lastOverride, stub } = restrictedLauncher(t);
+  env.SKILLS_TRUSTED_OWNERS = 'not-trusted';
+  fs.writeFileSync(file, JSON.stringify({ image: 'example.invalid/base', initializeCommand: 'fixture' }));
+  stub('gh', `case "$1 $2" in
+    'auth status') exit 0 ;;
+    'api user') echo learner ;;
+    'auth token') exit 2 ;;
+    *) exit 1 ;;
+  esac`);
+  const inspect = () => {
+    const refused = spawnSync(launch, ['not-trusted/fixture', '--dir', dir, '--no-shell'], { env, encoding: 'utf8' });
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /Non-interactive execution refused/);
+    const consented = run('desktop');
+    assert.equal(consented.status, 0, consented.stderr);
+    assert.match(consented.stdout, /untrusted \(restricted/);
+    assert.match(consented.stdout, /GH_TOKEN: not forwarded/);
+    assert.equal(lastOverride().initializeCommand, undefined);
+  };
+  inspect();
+  const state = path.join(env.HOME, '.skills-docker-devcontainer');
+  const record = fs.readdirSync(state).find(name => name.endsWith('.root'));
+  fs.writeFileSync(path.join(state, record), `${fs.realpathSync(dir)}\0`);
+  inspect();
+});
+
+test('a launcher-created clone retains owner trust only until its first restricted launch', t => {
+  const { dir, env, stub } = restrictedLauncher(t);
+  env.FIXTURE = dir;
+  stub('gh', `case "$1 $2" in
+    'auth status') exit 0 ;;
+    'repo clone') mv "$FIXTURE" "$4" ;;
+    'api user') echo learner ;;
+    'auth token') echo fixture-only ;;
+    *) exit 1 ;;
+  esac`);
+  const clone = path.join(env.HOME, 'verified');
+  const start = (slug, ...args) => spawnSync(launch, [slug, '--dir', clone, '--no-shell', ...args],
+    { env, encoding: 'utf8' });
+  env.SKILLS_TRUSTED_OWNERS = 'not-trusted';
+  const slug = 'not-trusted/fixture';
+  for (const name of [slug, 'Not-Trusted/Fixture']) {
+    const result = start(name);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Owner policy: trusted/);
+  }
+  const saved = path.join(env.HOME, 'original');
+  fs.renameSync(clone, saved);
+  fs.cpSync(saved, clone, { recursive: true });
+  assert.match(start(slug).stderr, /Non-interactive execution refused/);
+  fs.renameSync(clone, path.join(env.HOME, 'copy'));
+  fs.renameSync(saved, clone);
+  assert.match(start(slug).stdout, /Owner policy: trusted/);
+  env.SKILLS_TRUSTED_OWNERS = '';
+  const restricted = start(slug, '--trust');
+  assert.equal(restricted.status, 0, restricted.stderr);
+  env.SKILLS_TRUSTED_OWNERS = 'not-trusted';
+  assert.match(start(slug).stderr, /Non-interactive execution refused/);
+});
 
 test('a selected config must be an object even when applying a local override', t => {
   const { file, run, env } = restrictedLauncher(t);

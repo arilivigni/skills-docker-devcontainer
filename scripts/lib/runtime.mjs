@@ -102,7 +102,16 @@ export async function fetchWorkspace(repository, workspace, useGh) {
       if (head !== requested.sha) throw new Error('Existing workspace is at a different ref; use a new --dir. No files were changed.');
     }
   }
-  return fs.realpathSync(workspace);
+  workspace = fs.realpathSync(workspace);
+  if (!existing) {
+    // Only a clone we actually acquired can establish provenance. Never promote a reused checkout.
+    const { dir, record, previous, clone } = workspaceRecord(workspace, repository.slug, true);
+    if (previous === undefined) {
+      withLauncherFile(dir, record, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY,
+        fd => fs.writeFileSync(fd, clone));
+    }
+  }
+  return workspace;
 }
 
 export function localConfig(workspace, configName) {
@@ -177,33 +186,51 @@ export function hostPath(workspace) {
   return dirs.join(path.delimiter);
 }
 
-function privateStateDirectory(workspace) {
+function workspaceRecord(workspace, slug, create = false) {
+  if (typeof process.getuid !== 'function') {
+    throw new Error('Workspace provenance requires POSIX file ownership. On Windows, use WSL with Linux-installed Node.js, npx, Git and Bash.');
+  }
   const dir = path.join(fs.realpathSync(os.homedir()), '.skills-docker-devcontainer');
   if (!outsideWorkspace(workspace, dir)) {
-    throw new Error('Restricted launches require a private state directory outside the workspace.');
+    throw new Error('Workspace records require a private state directory outside the workspace.');
   }
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const stat = fs.lstatSync(dir);
-  if (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o777) !== 0o700) {
-    throw new Error(`Restricted launches require a private state directory owned by the current user (mode 0700): ${dir}`);
+  if (create) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
+  if (stat && (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o777) !== 0o700)) {
+    throw new Error(`Expected a private state directory owned by the current user (mode 0700): ${dir}`);
   }
-  // Bash needs the mount boundary before resolving Node, even if the container changes .git.
+  // Bash reads only the first NUL-terminated field. Legacy path-only records are never proof of origin.
   const id = createHash('sha256').update(workspace).digest('hex');
   const record = path.join(dir, `workspace-${id}.root`);
   const root = `${workspace}\0`;
+  const identity = `${root}${slug.toLowerCase()}\0`;
   const previous = readLauncherFile(dir, record);
-  if (previous === undefined) writeLauncherFile(dir, record, root);
-  else if (previous !== root) throw new Error(`Private workspace record does not match the exercise path: ${record}`);
-  return dir;
+  if (previous !== undefined && previous !== root && !previous.startsWith(identity)) {
+    throw new Error('Recorded workspace identity does not match the requested repository. Choose a different --dir.');
+  }
+  const { dev, ino, birthtimeNs } = fs.statSync(workspace, { bigint: true });
+  return { dir, record, previous, clone: `${identity}${dev}:${ino}:${birthtimeNs}`, restricted: `${identity}restricted` };
 }
 
-export function statePath({ workspace, trusted }, engine) {
+export function checkWorkspaceIdentity(workspace, slug) {
+  const { previous, clone } = workspaceRecord(workspace, slug);
+  return previous === clone;
+}
+
+export function statePath({ workspace, trusted, slug }, engine) {
   const target = engine.dockerPath === 'docker'
     ? command('docker', ['context', 'inspect', '--format', '{{.Name}}|{{.Endpoints.docker.Host}}'], engine)
     : podmanTarget(engine);
   const key = `${engine.dockerPath}|${target}`;
   const id = createHash('sha256').update(trusted ? key : JSON.stringify([workspace, key])).digest('hex').slice(0, 16);
-  const dir = trusted ? gitDirectory(workspace) : privateStateDirectory(workspace);
+  let dir;
+  if (trusted) dir = gitDirectory(workspace);
+  else {
+    // Once mounted under restricted policy, even a verified clone must not regain trust on reuse.
+    const state = workspaceRecord(workspace, slug, true);
+    if (state.previous !== state.restricted) writeLauncherFile(state.dir, state.record, state.restricted);
+    dir = state.dir;
+  }
   return path.join(dir, `skills-launcher-${id}.json`);
 }
 
