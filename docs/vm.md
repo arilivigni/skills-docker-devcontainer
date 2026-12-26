@@ -174,8 +174,11 @@ hand (for example the UTM path), follow the [container engine guide](container-e
 ([Docker](container-engines.md#option-a-docker),
 [Podman](container-engines.md#option-b-podman-and-podman-desktop)) instead of duplicating it here.
 
-To run a Skills exercise in the guest, clone this repository there and make sure Node.js with
-`npx` is installed (for example `sudo apt install -y nodejs npm`). With `--with-docker`, use
+To run a Skills exercise in the guest, clone this repository there and install a current
+[Node.js LTS release](https://nodejs.org/en/download) for Linux with npm and `npx`. The launcher
+requires Node.js 20 or newer; the default Ubuntu 24.04 `nodejs` package supplies Node.js 18.
+Run `node --version` and `npx --version` in the terminal you'll use for the launcher.
+With `--with-docker`, use
 [`scripts/launch.sh`](../scripts/launch.sh), which uses Docker. With `--with-podman`, use the
 [explicit Dev Containers CLI commands](container-engines.md#run-an-exercise-with-either-engine)
 from the engine guide; Podman setup there has not yet been validated against the pilot exercises.
