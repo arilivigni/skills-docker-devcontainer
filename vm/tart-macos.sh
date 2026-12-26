@@ -132,8 +132,8 @@ Next steps (inside the VM window):
      (needs a Copilot plan or your own model provider).
   4. Start a session.
 Cirrus Labs images log in as admin / admin (https://tart.run/quick-start/).
-Reminders: Apple's macOS licence allows 2 macOS VMs per Mac, and the guest
-must not be newer than this host ($(sw_vers -productVersion 2>/dev/null || echo unknown)).
+Reminders: Apple's macOS licence allows 2 macOS VMs per Mac. Check that your
+chosen Tart image supports this host ($(sw_vers -productVersion 2>/dev/null || echo unknown)).
 Status: Unverified: not yet run end to end.
 EOF
 }

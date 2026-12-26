@@ -48,7 +48,9 @@ for a lightweight Linux guest that can also run Docker or Podman (see
   In UTM, create VMs on the internal volume.
 - **Apple's macOS licence allows 2 macOS VMs per Mac.** This applies to Tart, UTM and
   VirtualBuddy macOS guests together. Linux guests do not count against it.
-- **A macOS guest must not be newer than the host.**
+- **Check host compatibility for your tool and guest image.** Some newer macOS guest
+  versions can run on older hosts. See [VirtualBuddy's installation notes](https://github.com/insidegui/VirtualBuddy#installing-macos-or-linux)
+  for supported combinations and any required Apple device support files.
 - **Resource suggestions** (not benchmarked; the reference host is an Apple Silicon Mac with
   32 GB RAM and 10 CPUs):
 
