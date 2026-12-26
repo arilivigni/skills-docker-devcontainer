@@ -7,7 +7,7 @@ import { parseArgs, resolveInput, workspacePath } from './resolver.mjs';
 import { parseJSONC, mergePatch } from './jsonc.mjs';
 import { trustedOwners, trustDecision, applyPolicy, summary } from './policy.mjs';
 import { adaptConfig } from './adapter.mjs';
-import { command, githubCLI, authenticatedGh, remoteConfig, fetchWorkspace, verifyWorkspaceOrigin, localConfig,
+import { command, hostPath, githubCLI, authenticatedGh, remoteConfig, fetchWorkspace, verifyWorkspaceOrigin, localConfig,
   readLauncherFile, writeLauncherFile, engineSettings, cliSettings, managedContainers, writeAdapters, withCLIOverride, runCLI,
   statePath, composeProject, composePublications, inspectMetadata } from './runtime.mjs';
 
@@ -41,11 +41,12 @@ async function main() {
   if (Number(process.versions.node.split('.')[0]) < 20) throw new Error('Node.js 20+ is required.');
   const repository = resolveInput(options.input, options.ref);
   let workspace = workspacePath(options, repository);
-  if (fs.existsSync(workspace)) {
-    workspace = fs.realpathSync(workspace);
-    if (options.down) verifyWorkspaceOrigin(workspace, repository.slug);
-  }
+  const existingWorkspace = fs.existsSync(workspace);
+  if (existingWorkspace) workspace = fs.realpathSync(workspace);
+  // All host tools, including Git and gh before consent, inherit this search path.
+  process.env.PATH = hostPath(workspace);
   if (options.down) {
+    if (existingWorkspace) verifyWorkspaceOrigin(workspace, repository.slug);
     const engine = engineSettings(options.engine);
     const ids = managedContainers(engine, workspace, repository.slug);
     console.log(`Remove launcher-managed containers for ${repository.slug} in ${workspace}: ${ids.length}. Workspace and volumes are kept.`);

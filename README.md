@@ -131,10 +131,12 @@ fails closed. Even with `--trust`:
   resolved Feature metadata and stops if it finds an `initializeCommand`.
   This still does not make arbitrary build/install code safe.
 
-Even with `--dir .`, the launcher runs `npx` outside the exercise clone so
-the clone's npm configuration and local CLI package are not used. Trusted
-launches use the launcher's own checkout. Restricted launches use the private
-state directory and exclude workspace directories from the CLI's `PATH`.
+Install host tools outside the exercise clone. The launcher excludes workspace
+directories and relative entries from `PATH` before running host commands,
+including Git, `gh` and cleanup. Even with `--dir .`, `npx` runs outside the
+clone so it doesn't use the exercise's npm configuration or local CLI package.
+Trusted launches use the launcher's checkout; restricted launches use the
+private state directory.
 
 For trusted owners, the launcher passes an existing `GH_TOKEN` or the credential
 from `gh auth token --hostname github.com` using the CLI's `--remote-env`.

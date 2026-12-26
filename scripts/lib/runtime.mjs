@@ -166,6 +166,16 @@ function outsideWorkspace(workspace, directory) {
   return path.isAbsolute(relative) || relative.split(path.sep)[0] === '..';
 }
 
+export function hostPath(workspace) {
+  const dirs = (process.env.PATH ?? '').split(path.delimiter)
+    .filter(dir => path.isAbsolute(dir) && fs.existsSync(dir))
+    .map(dir => fs.realpathSync(dir))
+    .filter(dir => !dir.includes(path.delimiter) && outsideWorkspace(workspace, dir));
+  // An empty PATH can cause executable lookup to fall back to the current directory.
+  if (!dirs.length) throw new Error('PATH must include host tool directories outside the exercise workspace.');
+  return dirs.join(path.delimiter);
+}
+
 function privateStateDirectory(workspace) {
   const dir = path.join(fs.realpathSync(os.homedir()), '.skills-docker-devcontainer');
   if (!outsideWorkspace(workspace, dir)) {
@@ -238,15 +248,7 @@ export function cliSettings(engine, { workspace, trusted }, directory) {
   // npx searches its working directory for project configuration and locally installed packages.
   const cwd = fs.realpathSync(directory);
   if (!outsideWorkspace(workspace, cwd)) throw new Error('Run the launcher from a separate checkout outside the exercise workspace.');
-  const env = cliEnvironment(engine.env, trusted);
-  if (!trusted && env.PATH) {
-    env.PATH = env.PATH.split(path.delimiter)
-      .filter(dir => path.isAbsolute(dir) && fs.existsSync(dir))
-      .map(dir => fs.realpathSync(dir))
-      .filter(dir => outsideWorkspace(workspace, dir))
-      .join(path.delimiter);
-  }
-  return { cwd, env, dockerPath: engine.dockerPath };
+  return { cwd, env: cliEnvironment(engine.env, trusted), dockerPath: engine.dockerPath };
 }
 
 const imageReference = /^[a-z\d][a-z\d._:/@-]*$/i;

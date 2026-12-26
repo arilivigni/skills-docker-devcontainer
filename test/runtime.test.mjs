@@ -186,6 +186,45 @@ test('a new clone with a different GitHub host is refused before running its con
   assert.equal(fs.existsSync(path.join(env.HOME, 'last-override')), false);
 });
 
+test('host commands exclude the exercise from PATH before consent, at launch and during cleanup', t => {
+  const { dir, env, stub, run } = restrictedLauncher(t, { inClone: true });
+  const bin = path.join(dir, 'node_modules', '.bin');
+  const alias = path.join(env.HOME, 'bin-alias');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.symlinkSync(bin, alias, 'dir');
+  env.PATH = [bin, alias, 'node_modules/.bin', '', env.PATH].join(path.delimiter);
+  stub('gh', 'echo "$PATH" >> "$HOME/gh-paths"; exit 1');
+  for (const name of ['git', 'docker', 'npx']) {
+    fs.writeFileSync(path.join(bin, name), '#!/bin/sh\nexit 42\n', { mode: 0o755 });
+  }
+  const refused = spawnSync('/bin/bash', [launch, 'not-trusted/fixture', '--dir', '.'],
+    { cwd: dir, env, encoding: 'utf8' });
+  assert.match(refused.stderr, /Non-interactive execution refused/);
+  for (const args of [[], ['--down']]) {
+    const result = run('desktop', '', ...args);
+    assert.equal(result.status, 0, result.stderr);
+  }
+  const paths = fs.readFileSync(path.join(env.HOME, 'gh-paths'), 'utf8').trim().split('\n');
+  assert.equal(paths.length, 2);
+  for (const search of paths) {
+    assert.ok(search.split(path.delimiter).every(entry => path.isAbsolute(entry) && fs.realpathSync(entry) !== fs.realpathSync(bin)));
+  }
+});
+
+test('the shell bootstrap finds host Node outside explicit and default exercise directories', t => {
+  const { dir, env } = restrictedLauncher(t);
+  const workspace = path.join(env.HOME, 'workspaces', 'not-trusted', 'fixture');
+  fs.mkdirSync(path.dirname(workspace), { recursive: true });
+  fs.renameSync(dir, workspace);
+  fs.writeFileSync(path.join(workspace, 'node'), '#!/bin/sh\nexit 42\n', { mode: 0o755 });
+  env.PATH = `${workspace}${path.delimiter}${env.PATH}`;
+  for (const args of [[], ['--dir', '.']]) {
+    const result = spawnSync('/bin/bash', [launch, 'not-trusted/fixture', '--down', ...args],
+      { cwd: args.length ? workspace : env.HOME, env, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+  }
+});
+
 test('launching from the clone with --dir . keeps every npx invocation outside it', t => {
   const { dir, env, run, stub } = restrictedLauncher(t, { shell: true, inClone: true });
   const bin = path.join(fs.realpathSync(dir), 'node_modules', '.bin');
