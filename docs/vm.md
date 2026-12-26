@@ -127,7 +127,7 @@ documented route to a GUI is to install a desktop plus `xrdp` and connect with a
    | Host | Install | Notes |
    | --- | --- | --- |
    | macOS 14+ (Apple Silicon or Intel) | `brew install --cask multipass` or the [installer](https://canonical.com/multipass/install) | |
-   | Windows 10/11 (Home, Pro, Enterprise, Education) | The [installer](https://canonical.com/multipass/install), or `winget install Canonical.Multipass` | Enable hardware virtualization in the firmware. Run `up.sh` from **Git Bash** (or from WSL, where it calls the Windows `multipass.exe`). |
+   | Windows 10/11 (Home, Pro, Enterprise, Education) | The [installer](https://canonical.com/multipass/install), or `winget install Canonical.Multipass` | Enable hardware virtualization in the firmware. Run `up.sh` from **Git Bash** (or from WSL, where it calls the Windows `multipass.exe` even if a Linux `multipass` is also installed; set `MULTIPASS_BIN=multipass` to use the Linux client instead). |
    | Linux | `sudo snap install multipass` | Needs snapd and KVM (`/dev/kvm`). |
 
    Check with `multipass version` in the shell you will use.

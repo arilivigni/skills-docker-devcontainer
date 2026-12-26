@@ -28,6 +28,8 @@
 #   -n, --dry-run    show the launch command and rendered cloud-init; run nothing
 #   -h, --help       show this help
 #
+# MULTIPASS_BIN selects the Multipass client (default: multipass.exe in WSL,
+# otherwise multipass, falling back to multipass.exe).
 # IMAGE overrides the Ubuntu image (default: 24.04; 26.04 with --with-podman,
 # because Ubuntu 24.04 packages Podman 4.9 and the launcher needs Podman 5+). Keep Multipass instance
 # disks on a local native filesystem (APFS, NTFS, ext4...), not exFAT or FAT.
@@ -98,6 +100,12 @@ install_hint() {
 }
 
 require_multipass() {
+  if [ -n "${MULTIPASS_BIN:-}" ]; then
+    command -v "$MULTIPASS_BIN" >/dev/null || die "MULTIPASS_BIN=$MULTIPASS_BIN not found"
+    MULTIPASS=$MULTIPASS_BIN; return 0
+  fi
+  # In WSL, target the Windows Multipass instances even if a Linux client is also installed.
+  if [ "$HOST_OS" = wsl ] && command -v multipass.exe >/dev/null; then MULTIPASS=multipass.exe; return 0; fi
   if command -v multipass >/dev/null; then MULTIPASS=multipass; return 0; fi
   if command -v multipass.exe >/dev/null; then MULTIPASS=multipass.exe; return 0; fi
   if [ "$DRY_RUN" = 1 ]; then warn "multipass is not installed (dry run continues)"; return 0; fi
