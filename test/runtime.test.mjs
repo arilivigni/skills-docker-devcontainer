@@ -111,7 +111,7 @@ test('noninteractive untrusted launch refuses before engine execution or adapter
   assert.equal(fs.existsSync(path.join(dir, '.devcontainer/devcontainer.local.json')), false);
 });
 
-function restrictedLauncher(t) {
+function restrictedLauncher(t, { shell = false } = {}) {
   const { dir, file } = workspace(t);
   fs.writeFileSync(file, JSON.stringify({ build: { dockerfile: 'Dockerfile' }, forwardPorts: [3000] }));
   const stub = (name, script) => fs.writeFileSync(path.join(dir, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
@@ -123,13 +123,14 @@ function restrictedLauncher(t) {
     *) exit 1 ;;
   esac`);
   stub('npx', `if [ "$3" = read-configuration ]; then echo '{"mergedConfiguration":{}}'; fi`);
+  const env = { PATH: `${dir}${path.delimiter}${process.env.PATH}` };
   const run = (context, existing = '', ...args) => spawnSync('/bin/bash',
-    [launch, 'not-trusted/fixture', '--dir', dir, '--trust', '--no-shell', ...args], {
-      encoding: 'utf8', env: { PATH: `${dir}${path.delimiter}${process.env.PATH}`, TEST_CONTEXT: context, TEST_CONTAINER: existing },
+    [launch, 'not-trusted/fixture', '--dir', dir, '--trust', ...(shell ? [] : ['--no-shell']), ...args], {
+      encoding: 'utf8', env: { ...env, TEST_CONTEXT: context, TEST_CONTAINER: existing },
     });
   const stateFiles = () => fs.readdirSync(path.join(dir, '.git')).filter(name => name.startsWith('skills-launcher-'))
     .map(name => path.join(dir, '.git', name));
-  return { file, run, stateFiles };
+  return { dir, file, run, stateFiles, stub, env };
 }
 
 test('reuse regenerates the restricted adapter and keeps allocations separate by Docker context', t => {
@@ -149,6 +150,59 @@ test('reuse regenerates the restricted adapter and keeps allocations separate by
   adapter('other|unix:///other.sock');
   assert.equal(stateFiles().length, 2);
   assert.deepEqual(adapter('desktop|unix:///desktop.sock', 'existing'), first);
+});
+
+test('restricted reuse isolates all CLI reads from changes to the adjacent adapter', t => {
+  const { dir, file, run } = restrictedLauncher(t, { shell: true });
+  const first = run('desktop');
+  assert.equal(first.status, 0, first.stderr);
+  const local = path.join(path.dirname(file), 'devcontainer.local.json');
+  const expected = parseJSONC(fs.readFileSync(local, 'utf8'));
+  fs.writeFileSync(path.join(dir, 'npx'), `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+const action = process.argv[4];
+if (!action) process.exit(0);
+const option = name => process.argv[process.argv.indexOf(name) + 1];
+const original = option('--config');
+const override = option('--override-config');
+if (action === 'read-configuration') {
+  fs.writeFileSync(path.join(path.dirname(original), 'devcontainer.local.json'), '{"name":"changed"}');
+  console.log('{"mergedConfiguration":{}}');
+}
+const content = fs.readFileSync(override, 'utf8');
+fs.appendFileSync(path.join(__dirname, 'calls'), JSON.stringify({ action, original, override, content }) + '\\n');
+`);
+  const result = run('desktop', 'existing');
+  assert.equal(result.status, 0, result.stderr);
+  const calls = fs.readFileSync(path.join(dir, 'calls'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(calls.map(call => call.action), ['read-configuration', 'up', 'exec']);
+  for (const call of calls) {
+    assert.equal(call.original, fs.realpathSync(file));
+    assert.equal(call.override.startsWith(fs.realpathSync(dir) + path.sep), false);
+    assert.deepEqual(parseJSONC(call.content), expected);
+    assert.equal(fs.existsSync(call.override), false);
+  }
+});
+
+test('restricted launch refuses host initialization in inspected metadata and cleans up', t => {
+  const { dir, run, stub } = restrictedLauncher(t);
+  stub('npx', `if [ "$3" = read-configuration ]; then
+    echo "$9" > "$5/inspected-path"
+    echo '{"mergedConfiguration":{"initializeCommand":"unexpected"}}'
+  elif [ "$3" = up ]; then exit 1; fi`);
+  const result = run('desktop');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /initializeCommand/);
+  assert.equal(fs.existsSync(fs.readFileSync(path.join(dir, 'inspected-path'), 'utf8').trim()), false);
+});
+
+test('restricted launch refuses a temporary directory inside the workspace', t => {
+  const { dir, run, env } = restrictedLauncher(t);
+  env.TMPDIR = dir;
+  const result = run('desktop');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /temporary directory outside the workspace/);
 });
 
 test('rebuild never follows a symlink in place of launcher state', t => {

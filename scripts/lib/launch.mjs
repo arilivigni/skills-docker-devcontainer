@@ -8,7 +8,7 @@ import { parseJSONC, mergePatch } from './jsonc.mjs';
 import { trustedOwners, trustDecision, applyPolicy, summary } from './policy.mjs';
 import { adaptConfig } from './adapter.mjs';
 import { command, authenticatedGh, remoteConfig, fetchWorkspace, verifyWorkspaceOrigin, localConfig,
-  readLauncherFile, writeLauncherFile, engineSettings, managedContainers, writeAdapters, runCLI,
+  readLauncherFile, writeLauncherFile, engineSettings, managedContainers, writeAdapters, withCLIOverride, runCLI,
   statePath, composeProject, composePublications, inspectMetadata } from './runtime.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -126,17 +126,19 @@ async function main() {
   let token;
   if (policy.forwardToken) token = process.env.GH_TOKEN || (useGh ? command('gh', ['auth', 'token']) : undefined);
   if (policy.forwardToken && !token) console.warn('WARNING: no GH_TOKEN/gh credential available; token will not be forwarded.');
-  const common = ['--workspace-folder', workspace, '--config', source.absolute, '--override-config', local,
-    '--docker-path', engine.dockerPath, '--id-label', `skills.launcher.workspace=${workspace}`,
-    '--id-label', `skills.launcher.repository=${repository.slug.toLowerCase()}`];
-  if (!policy.trusted) inspectMetadata(adapted.config, common, engine, policyContext, repository, policy);
-  if (token) common.push('--remote-env', `GH_TOKEN=${token}`);
-  console.log(`Local publications: ${JSON.stringify(adapted.ports)}`);
-  if (existing.length && !options.rebuild) console.warn('WARNING: reusing an existing container; use --rebuild to apply image, environment or port changes.');
-  await runCLI(['up', ...common, ...(options.rebuild ? ['--remove-existing-container', '--build-no-cache'] : [])],
-    { ...engine, token });
-  console.log(`Exercise ready in ${workspace}`);
-  if (!options.noShell) await runCLI(['exec', ...common, 'bash'], { ...engine, token, interactive: true });
+  await withCLIOverride(policyContext, local, adapted.config, async override => {
+    const common = ['--workspace-folder', workspace, '--config', source.absolute, '--override-config', override,
+      '--docker-path', engine.dockerPath, '--id-label', `skills.launcher.workspace=${workspace}`,
+      '--id-label', `skills.launcher.repository=${repository.slug.toLowerCase()}`];
+    if (!policy.trusted) inspectMetadata(adapted.config, common, engine, policyContext, repository, policy);
+    if (token) common.push('--remote-env', `GH_TOKEN=${token}`);
+    console.log(`Local publications: ${JSON.stringify(adapted.ports)}`);
+    if (existing.length && !options.rebuild) console.warn('WARNING: reusing an existing container; use --rebuild to apply image, environment or port changes.');
+    await runCLI(['up', ...common, ...(options.rebuild ? ['--remove-existing-container', '--build-no-cache'] : [])],
+      { ...engine, token });
+    console.log(`Exercise ready in ${workspace}`);
+    if (!options.noShell) await runCLI(['exec', ...common, 'bash'], { ...engine, token, interactive: true });
+  });
 }
 
 main().catch(error => {

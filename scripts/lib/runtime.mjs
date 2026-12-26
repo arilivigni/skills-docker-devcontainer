@@ -172,6 +172,11 @@ export function composePublications(config, configDir, workspace, engine) {
 }
 
 export function inspectMetadata(config, common, engine, context, repository, policy) {
+  function check(entry) {
+    // Unlike the source config, resolved metadata cannot be rewritten before the CLI uses it.
+    if (Object.hasOwn(entry, 'initializeCommand')) throw new Error('Restricted metadata cannot contain initializeCommand.');
+    return applyPolicy(entry, context).config;
+  }
   const env = { ...engine.env, npm_config_loglevel: 'error' };
   delete env.GH_TOKEN;
   delete env.GITHUB_TOKEN;
@@ -185,16 +190,17 @@ export function inspectMetadata(config, common, engine, context, repository, pol
     }
     const images = JSON.parse(command(engine.dockerPath, ['image', 'inspect', config.image], { env }));
     const metadata = JSON.parse(images[0].Config.Labels?.['devcontainer.metadata'] || '[]');
-    for (const entry of Array.isArray(metadata) ? metadata : [metadata]) applyPolicy(entry, context);
+    for (const entry of Array.isArray(metadata) ? metadata : [metadata]) check(entry);
   }
   const inspection = JSON.parse(command('npx', ['--yes', '@devcontainers/cli', 'read-configuration',
     ...common, '--include-merged-configuration', '--include-features-configuration'], { env }));
   if (!inspection.mergedConfiguration) throw new Error('CLI did not return merged metadata; restricted execution refused.');
+  if (inspection.configuration) check(inspection.configuration);
   for (const set of inspection.featuresConfiguration?.featureSets || []) {
-    for (const feature of set.features || []) applyPolicy(feature, context);
+    for (const feature of set.features || []) check(feature);
   }
-  applyPolicy(inspection.mergedConfiguration, context);
-  console.log('Resolved image/Feature policy:\n' + summary(inspection.mergedConfiguration, repository, policy));
+  const merged = check(inspection.mergedConfiguration);
+  console.log('Resolved image/Feature policy:\n' + summary(merged, repository, policy));
 }
 
 function withLauncherFile(workspace, file, flags, use) {
@@ -256,6 +262,25 @@ export function writeAdapters(workspace, configPath, adapted) {
   });
   for (const [file, content] of outputs) writeLauncherFile(workspace, file, content);
   return outputs[0][0];
+}
+
+export async function withCLIOverride({ trusted, workspace }, local, config, use) {
+  if (trusted) return use(local);
+  // The workspace copy is writable by the container. Serialize the checked object, never reread that copy.
+  const temp = fs.realpathSync(os.tmpdir());
+  const relative = path.relative(workspace, temp);
+  if (!path.isAbsolute(relative) && relative.split(path.sep)[0] !== '..') {
+    throw new Error('Restricted launches require a temporary directory outside the workspace. Set TMPDIR.');
+  }
+  const dir = fs.mkdtempSync(path.join(temp, 'skills-launcher-'));
+  const override = path.join(dir, 'devcontainer.local.json');
+  try {
+    fs.writeFileSync(override, JSON.stringify(config), { flag: 'wx', mode: 0o600 });
+    return await use(override);
+  } finally {
+    fs.rmSync(override, { force: true });
+    fs.rmdirSync(dir);
+  }
 }
 
 export async function runCLI(args, { env, token, interactive = false }) {

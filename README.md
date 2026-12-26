@@ -110,7 +110,8 @@ fails closed. Even with `--trust`:
 - Untrusted Compose configs and arbitrary `build.options` are refused because
   their host access cannot be safely established by the static checks.
 - Before restricted startup, image labels and resolved Feature metadata are
-  also checked. This still does not make arbitrary build/install code safe.
+  also checked. If inspection finds an `initializeCommand`, startup stops.
+  This still does not make arbitrary build/install code safe.
 
 For trusted owners, an existing `GH_TOKEN` or the credential from `gh auth token`
 is passed using the CLI's `--remote-env`. For other owners this happens only with
@@ -127,7 +128,7 @@ tracked files or an unrelated user-owned adapter. Adapter, state and Git
 exclusion writes reject symlinks and redirected directories.
 
 The initial Mac spike discovered that CLI 0.92 rejects
-`--config devcontainer.local.json`. The tested invocation is instead:
+`--config devcontainer.local.json`. For trusted owners the launcher uses:
 
 ```bash
 npx --yes @devcontainers/cli up \
@@ -136,10 +137,12 @@ npx --yes @devcontainers/cli up \
   --override-config <clone>/.devcontainer/devcontainer.local.json
 ```
 
-This is a complete local configuration, not a CLI merge of two configs.
-Keeping the original config identity and adjacent override preserved relative
-Dockerfile paths and unchanged lifecycle script paths in the spike. A separate
-synthetic Compose run verified relative Compose paths too.
+`--override-config` supplies the complete configuration, not a merge. For
+restricted launches, the adjacent file is for inspection only. The launcher
+writes the checked configuration to a private temporary directory outside the
+workspace and uses it for `read-configuration`, `up` and `exec`, then removes
+it. A running container cannot change that copy through the workspace mount.
+`--config` still points to the original file so relative paths resolve as before.
 
 The adapter publishes numeric `forwardPorts` and `appPort` using loopback-bound
 TCP ports. Required local ports and explicit `appPort` mappings fail clearly if
