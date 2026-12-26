@@ -105,7 +105,13 @@ check_volume() {
 }
 
 vm_exists() {
-  tart list 2>/dev/null | awk -v n="$VM_NAME" '$1 == "local" && $2 == n {found = 1} END {exit !found}'
+  local names name
+  names=$(tart list --source local --quiet) || die "could not list local Tart VMs"
+  [ -n "$names" ] || return 1
+  while IFS= read -r name; do
+    [ "$name" != "$VM_NAME" ] || return 0
+  done <<< "$names"
+  return 1
 }
 
 next_steps() {
@@ -139,20 +145,20 @@ cmd_install() {
 cmd_create() {
   local set_args=()
   check_platform; require_tart; check_volume
-  if [ "$DRY_RUN" != 1 ] && vm_exists; then die "VM '$VM_NAME' already exists; pick another --name or run: $0 delete --name $VM_NAME"; fi
+  if [ "$DRY_RUN" != 1 ] && vm_exists; then die "VM '$VM_NAME' already exists; pick another --name or run: $0 delete --name $(printf '%q' "$VM_NAME")"; fi
   confirm "Download $IMAGE (~${IMAGE_GB} GB) and create VM '$VM_NAME'?"
   run tart clone "$IMAGE" "$VM_NAME"
   if [ -n "$CPUS" ]; then set_args+=(--cpu "$CPUS"); fi
   if [ -n "$MEMORY_GB" ]; then set_args+=(--memory $((MEMORY_GB * 1024))); fi
   if [ -n "$DISK_GB" ]; then set_args+=(--disk-size "$DISK_GB"); fi
   if [ ${#set_args[@]} -gt 0 ]; then run tart set "$VM_NAME" "${set_args[@]}"; fi
-  echo "Created VM '$VM_NAME'. Boot it with: $0 run --name $VM_NAME"
+  echo "Created VM '$VM_NAME'. Boot it with: $0 run --name $(printf '%q' "$VM_NAME")"
   next_steps
 }
 
 cmd_run() {
   check_platform; require_tart
-  if [ "$DRY_RUN" != 1 ]; then vm_exists || die "VM '$VM_NAME' not found; run: $0 create --name $VM_NAME"; fi
+  if [ "$DRY_RUN" != 1 ]; then vm_exists || die "VM '$VM_NAME' not found; run: $0 create --name $(printf '%q' "$VM_NAME")"; fi
   next_steps
   run tart run "$VM_NAME"
 }

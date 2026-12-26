@@ -72,6 +72,7 @@ vm/tart-macos.sh run                                  # opens the VM window
 Use `--dry-run` with any command to print what it would do without running it, `--yes` to
 skip the confirmation prompts, `--name <vm>` for another VM name (default `copilot-vm`) and
 `--image <ref>` for another base image. `stop`, `delete` and `status` do what they say.
+Quote a VM name that contains spaces, for example `--name 'copilot desktop'`.
 
 Inside the VM window (the Cirrus Labs images log in as `admin` / `admin`):
 
@@ -106,6 +107,7 @@ desktop plus `xrdp` and connect with an RDP client. `up.sh` does that with cloud
 
    Flags: `--name`, `--cpus`, `--memory <gb>`, `--disk <gb>`, `--with-docker`, `--with-podman`,
    `--yes`, `--dry-run`. Subcommands: `up`, `down`, `delete`, `status`, `connect-info`.
+   Names must contain only letters, digits, and hyphens, start with a letter, and end with a letter or digit.
    `up --dry-run` prints the `multipass launch` command and the rendered
    [`cloud-init.yaml`](../vm/multipass/cloud-init.yaml) without launching anything.
 

@@ -86,7 +86,7 @@ check_disk() {
 }
 
 check_name() {
-  printf '%s' "$NAME" | grep -Eq '^[A-Za-z]([A-Za-z0-9-]*[A-Za-z0-9])?$' \
+  [[ "$NAME" =~ ^[A-Za-z]([A-Za-z0-9-]*[A-Za-z0-9])?$ ]] \
     || die "invalid --name '$NAME': letters, digits and hyphens only; must start with a letter and end with a letter or digit"
 }
 
@@ -132,7 +132,7 @@ EOF
 
 cmd_up() {
   local password rc=0 state
-  check_host; check_name; require_multipass
+  check_host; require_multipass
   if [ "$DRY_RUN" != 1 ] && instance_exists; then
     state=$(instance_state)
     if [ "$state" != Running ]; then run multipass start "$NAME"; fi
@@ -206,11 +206,10 @@ while [ $# -gt 0 ]; do
 done
 
 case "$COMMAND" in
-  up) cmd_up ;;
-  down) cmd_down ;;
-  delete) cmd_delete ;;
-  status) cmd_status ;;
-  connect-info) cmd_connect_info ;;
+  up|down|delete|status|connect-info)
+    check_name
+    "cmd_${COMMAND//-/_}"
+    ;;
   "") usage ;;
   *) die "unknown command: $COMMAND (see -h)" ;;
 esac
