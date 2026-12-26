@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { localConfig, writeAdapters, fetchWorkspace, inspectMetadata, managedContainers, statePath, composePublications } from '../scripts/lib/runtime.mjs';
+import { localConfig, writeAdapters, fetchWorkspace, inspectMetadata, managedContainers,
+  statePath, composeProject, composePublications } from '../scripts/lib/runtime.mjs';
 import { parseJSONC } from '../scripts/lib/jsonc.mjs';
 
 const launch = fileURLToPath(new URL('../scripts/launch.sh', import.meta.url));
@@ -175,9 +176,23 @@ test('restricted metadata checks reject image-label privileges before running th
     { slug: 'not-trusted/fixture' }, { trusted: false }), /elevated privileges/);
 });
 
-test('scoped cleanup includes Compose sidecars even when the primary was removed', t => {
+test('--down refuses a mismatched workspace before contacting the engine', t => {
+  const { dir } = workspace(t);
+  fs.writeFileSync(path.join(dir, 'docker'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const result = spawnSync('/bin/bash', [launch, 'skills/other', '--dir', dir, '--down'], {
+    encoding: 'utf8', env: { PATH: `${dir}${path.delimiter}${process.env.PATH}` },
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /origin does not match/);
+});
+
+test('scoped cleanup finds only matching Compose sidecars when the primary was removed', t => {
   const { dir } = workspace(t);
   const enginePath = path.join(dir, 'engine');
-  fs.writeFileSync(enginePath, '#!/usr/bin/env node\nif(process.argv.some(a=>a.includes("com.docker.compose.project="))) console.log("sidecar-id");\n', { mode: 0o755 });
-  assert.deepEqual(managedContainers({ dockerPath: enginePath, env: process.env }, dir, 'not-trusted/fixture'), ['sidecar-id']);
+  fs.writeFileSync(enginePath, `#!/usr/bin/env node
+if (process.argv.includes('label=com.docker.compose.project=' + process.env.PROJECT)) console.log('sidecar-id');
+`, { mode: 0o755 });
+  const engine = { dockerPath: enginePath, env: { ...process.env, PROJECT: composeProject(dir, 'not-trusted/fixture') } };
+  assert.deepEqual(managedContainers(engine, dir, 'Not-Trusted/Fixture'), ['sidecar-id']);
+  assert.deepEqual(managedContainers(engine, dir, 'skills/other'), []);
 });

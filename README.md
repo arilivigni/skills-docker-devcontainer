@@ -77,7 +77,9 @@ Config discovery follows `.devcontainer/devcontainer.json`, then
 named configs require `--config-name` and print the choices. No config means
 the exercise needs no local environment: the launcher exits successfully.
 
-`--down` keeps your workspace, images, volumes and networks. Remove disposable
+`--down` checks the origin of an existing workspace before removing containers.
+Compose projects are scoped to both the workspace path and the repository.
+Cleanup keeps your workspace, images, volumes and networks. Remove disposable
 workspaces yourself only after saving your work. Do not run a global Docker prune.
 
 ## Trust and credentials

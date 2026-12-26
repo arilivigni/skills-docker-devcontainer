@@ -7,8 +7,9 @@ import { parseArgs, resolveInput, workspacePath } from './resolver.mjs';
 import { parseJSONC, mergePatch } from './jsonc.mjs';
 import { trustedOwners, trustDecision, applyPolicy, summary } from './policy.mjs';
 import { adaptConfig } from './adapter.mjs';
-import { command, authenticatedGh, remoteConfig, fetchWorkspace, localConfig, readLauncherFile, writeLauncherFile,
-  engineSettings, managedContainers, writeAdapters, runCLI, statePath, composeProject, composePublications, inspectMetadata } from './runtime.mjs';
+import { command, authenticatedGh, remoteConfig, fetchWorkspace, verifyWorkspaceOrigin, localConfig,
+  readLauncherFile, writeLauncherFile, engineSettings, managedContainers, writeAdapters, runCLI,
+  statePath, composeProject, composePublications, inspectMetadata } from './runtime.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const help = `Usage: scripts/launch.sh <skill|owner/repo|GitHub URL> [flags]
@@ -39,7 +40,10 @@ async function main() {
   if (Number(process.versions.node.split('.')[0]) < 20) throw new Error('Node.js 20+ is required.');
   const repository = resolveInput(options.input, options.ref);
   let workspace = workspacePath(options, repository);
-  if (fs.existsSync(workspace)) workspace = fs.realpathSync(workspace);
+  if (fs.existsSync(workspace)) {
+    workspace = fs.realpathSync(workspace);
+    if (options.down) verifyWorkspaceOrigin(workspace, repository.slug);
+  }
   if (options.down) {
     const engine = engineSettings(options.engine);
     const ids = managedContainers(engine, workspace, repository.slug);
@@ -93,7 +97,7 @@ async function main() {
   }
   command('npx', ['--version']);
   const engine = engineSettings(options.engine);
-  engine.env.COMPOSE_PROJECT_NAME = composeProject(workspace);
+  engine.env.COMPOSE_PROJECT_NAME = composeProject(workspace, repository.slug);
   const stateFile = statePath(workspace, engine);
   const existing = managedContainers(engine, workspace, repository.slug);
   if (existing.length && options.rebuild) {

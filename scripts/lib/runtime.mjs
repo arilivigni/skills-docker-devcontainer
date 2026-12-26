@@ -61,6 +61,14 @@ function gitDirectory(workspace) {
   return dir;
 }
 
+export function verifyWorkspaceOrigin(workspace, slug) {
+  gitDirectory(workspace);
+  const origin = command('git', ['-C', workspace, 'remote', 'get-url', 'origin']);
+  if (resolveInput(origin).slug.toLowerCase() !== slug.toLowerCase()) {
+    throw new Error('Workspace origin does not match the requested repository. Choose a different --dir.');
+  }
+}
+
 export function fetchWorkspace(repository, workspace, useGh) {
   if (!fs.existsSync(workspace)) {
     fs.mkdirSync(path.dirname(workspace), { recursive: true });
@@ -71,11 +79,7 @@ export function fetchWorkspace(repository, workspace, useGh) {
       command('git', ['-C', workspace, 'checkout', '--detach', 'FETCH_HEAD']);
     }
   } else {
-    gitDirectory(workspace);
-    const origin = command('git', ['-C', workspace, 'remote', 'get-url', 'origin']);
-    if (resolveInput(origin).slug.toLowerCase() !== repository.slug.toLowerCase()) {
-      throw new Error('Workspace origin does not match the requested repository. Choose a different --dir.');
-    }
+    verifyWorkspaceOrigin(workspace, repository.slug);
     if (repository.ref) {
       command('git', ['-C', workspace, 'fetch', '--depth', '1', 'origin', repository.ref]);
       const head = command('git', ['-C', workspace, 'rev-parse', 'HEAD']);
@@ -123,12 +127,13 @@ export function managedContainers(engine, workspace, slug) {
     '--filter', `label=skills.launcher.workspace=${workspace}`,
     '--filter', `label=skills.launcher.repository=${slug.toLowerCase()}`], engine);
   const compose = command(engine.dockerPath, ['ps', '-aq',
-    '--filter', `label=com.docker.compose.project=${composeProject(workspace)}`], engine);
+    '--filter', `label=com.docker.compose.project=${composeProject(workspace, slug)}`], engine);
   return [...new Set([ids, compose].join(' ').split(/\s+/).filter(Boolean))];
 }
 
-export function composeProject(workspace) {
-  return `skills-${createHash('sha256').update(workspace).digest('hex').slice(0, 16)}`;
+export function composeProject(workspace, slug) {
+  const identity = JSON.stringify([workspace, slug.toLowerCase()]);
+  return `skills-${createHash('sha256').update(identity).digest('hex').slice(0, 16)}`;
 }
 
 function podmanTarget(engine) {
