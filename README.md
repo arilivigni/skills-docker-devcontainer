@@ -305,6 +305,18 @@ specified by the image metadata. A second launch reused the same container.
 Changing the local origin to an allowlisted repository was refused; after
 restoring the origin, `--down` removed the fixture container.
 
+**Restricted Dockerfile and Feature check (2026-12-26):** On the same engine
+and CLI, a second fixture built from `base:jammy` with a digest-pinned OCI
+Feature served on loopback. The CLI's `read-configuration` result and the
+started container agreed on `remoteUser: vscode`, `init: true` and both
+`postCreateCommand` entries. Both hooks ran as `vscode` and saw the checked
+Dockerfile's environment value even after the original file changed between
+inspection and `up`. A separate Feature declaring `initializeCommand` was
+rejected before `up`. The CLI fetched the Feature during both inspection and
+startup; use a digest, not a mutable tag, to keep those inputs identical.
+See CLI 0.92.0's [metadata inspection](https://github.com/devcontainers/cli/blob/38106be70f3ae96eb8632ef2f0568e927b454d19/src/spec-node/devContainersSpecCLI.ts#L1189-L1198)
+and [startup merge](https://github.com/devcontainers/cli/blob/38106be70f3ae96eb8632ef2f0568e927b454d19/src/spec-node/singleContainer.ts#L29-L40).
+
 Also verified: non-`skills` API inspection and non-interactive refusal using
 `microsoft/vscode-remote-try-node`; Compose environment, sidecar ports, existing
 publications, no-cache rebuild and scoped cleanup; macOS Bash 3.2 and Linux Bash
