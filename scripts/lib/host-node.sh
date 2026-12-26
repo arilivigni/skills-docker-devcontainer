@@ -35,13 +35,21 @@ host_bin() {
 
 # Use Bash builtins until all known exercise roots are off PATH.
 run_host_node() {
-  local workspace checkout search="${PATH-}:" bin safe=
+  local workspace checkout link search="${PATH-}:" bin safe=
   local state=~/.skills-docker-devcontainer record root
   local -a excluded
   checkout=$(pwd -P)
-  workspace=$(bootstrap_workspace "$1" "$checkout")
-  shift
+  workspace=$(bootstrap_workspace "${1:-workspaces}" "$checkout")
   excluded=("$workspace")
+  if [[ -z $1 && -d $workspace ]]; then
+    # Before Node parses the slug, cover aliases at both owner and repo level, including dot repos.
+    for link in "$workspace"/* "$workspace"/*/* "$workspace"/*/.*; do
+      [[ -L $link && -d $link ]] || continue
+      root=$(cd -P -- "$link" && printf '%s/' "$PWD")
+      excluded+=("$root")
+    done
+  fi
+  shift
   # Git markers can add exclusions for other checkouts, never narrow a registered root.
   while [[ -n $checkout ]]; do
     if [[ -e $checkout/.git ]]; then excluded+=("$checkout"); fi

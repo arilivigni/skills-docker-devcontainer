@@ -133,8 +133,9 @@ fails closed. Even with `--trust`:
   This still does not make arbitrary build/install code safe.
 
 Install host tools outside the exercise clone. Before running Node or other
-host commands, both scripts exclude the destination, enclosing checkouts,
-previously mounted restricted workspaces, relative entries and
+host commands, both scripts exclude the destination (including symlinked
+owners and repositories under the default `workspaces` directory), enclosing
+checkouts, previously mounted restricted workspaces, relative entries and
 `node_modules/.bin` from `PATH`. This also applies to
 `--dry-run`. Use a normalized `--dir` path: `../new-clone` works, but
 `missing/../clone` is refused if `missing` doesn't exist.

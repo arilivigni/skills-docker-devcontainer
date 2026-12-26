@@ -264,6 +264,32 @@ test('the shell bootstrap finds host Node outside explicit and default exercise 
   assert.equal(sibling.status, 0, sibling.stderr);
 });
 
+test('both entry points exclude canonical default workspace aliases before running Node', t => {
+  const { dir, env, stub } = restrictedLauncher(t);
+  const tree = path.join(env.HOME, 'workspaces');
+  const owner = path.join(env.HOME, 'other owner');
+  const clone = path.join(owner, 'fixture');
+  fs.mkdirSync(tree);
+  fs.mkdirSync(clone, { recursive: true });
+  fs.symlinkSync(owner, path.join(tree, 'not-trusted'), 'dir');
+  fs.symlinkSync(dir, path.join(owner, '.fixture'), 'dir');
+  for (const root of [dir, clone]) {
+    fs.writeFileSync(path.join(root, 'node'), '#!/bin/sh\nexit 42\n', { mode: 0o755 });
+  }
+  stub('gh', `case "$1" in
+    auth) exit 0 ;;
+    search) echo '[]' ;;
+    api) echo '{"tree":[]}' ;;
+    *) exit 1 ;;
+  esac`);
+  env.PATH = [fs.realpathSync(dir), fs.realpathSync(clone), env.PATH].join(path.delimiter);
+  for (const args of [[launch, 'not-trusted/.fixture', '--dry-run', '--ref', 'main'],
+    [launch, 'not-trusted/fixture', '--dry-run', '--ref', 'main'], [discover, '--json']]) {
+    const result = spawnSync('/bin/bash', args, { cwd: env.HOME, env, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+  }
+});
+
 test('discovery and dry runs exclude mounted clones even with nested or missing Git markers', t => {
   const { dir, file, env, stub, run } = restrictedLauncher(t);
   const first = run('desktop');
