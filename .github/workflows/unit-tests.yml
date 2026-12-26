@@ -22,4 +22,8 @@ jobs:
         with:
           node-version: '24'
       - run: npm test
-      - run: /bin/bash -n scripts/launch.sh scripts/list-exercises.sh
+      - name: Check Bash syntax
+        run: |
+          /bin/bash -n scripts/launch.sh
+          /bin/bash -n scripts/list-exercises.sh
+          /bin/bash -n scripts/lib/host-node.sh
