@@ -224,9 +224,16 @@ test('the shell bootstrap finds host Node outside explicit and default exercise 
       { cwd: args.length ? workspace : env.HOME, env, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
   }
+  const invalid = spawnSync(launch, ['not-trusted/fixture', '--down', '--dir', 'missing/../workspaces/not-trusted/fixture'],
+    { cwd: env.HOME, env, encoding: 'utf8' });
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /--dir.*parent/i);
+  const sibling = spawnSync(launch, ['not-trusted/fixture', '--down', '--dir', '../new-clone'],
+    { cwd: workspace, env, encoding: 'utf8' });
+  assert.equal(sibling.status, 0, sibling.stderr);
 });
 
-test('discovery uses host Node and gh from anywhere inside an exercise clone', t => {
+test('discovery and dry runs use host Node and gh from anywhere inside an exercise clone', t => {
   const { dir, file, env, stub } = restrictedLauncher(t);
   const bin = path.join(dir, 'node_modules', '.bin');
   const alias = path.join(env.HOME, 'exercise-bin');
@@ -235,15 +242,26 @@ test('discovery uses host Node and gh from anywhere inside an exercise clone', t
   for (const command of ['dirname', 'node']) {
     fs.writeFileSync(path.join(bin, command), '#!/bin/sh\nexit 42\n', { mode: 0o755 });
   }
-  fs.writeFileSync(path.join(dir, 'gh'), '#!/bin/sh\nexit 42\n', { mode: 0o755 });
-  stub('gh', `printf '%s\\n' "$PATH" > "$HOME/gh-path"; echo '[]'`);
+  for (const command of ['node', 'gh']) {
+    fs.writeFileSync(path.join(dir, command), '#!/bin/sh\nexit 42\n', { mode: 0o755 });
+  }
+  stub('gh', `printf '%s\\n' "$PATH" >> "$HOME/gh-path"
+    case "$1" in
+      auth) exit 0 ;;
+      search) echo '[]' ;;
+      api) echo '{"tree":[]}' ;;
+    esac`);
   env.PATH = [bin, alias, '.', '', env.PATH].join(path.delimiter);
   for (const cwd of [dir, path.dirname(file)]) {
     const result = spawnSync(discover, ['--json'], { cwd, env, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(JSON.parse(result.stdout), { include: [] });
-    const search = fs.readFileSync(path.join(env.HOME, 'gh-path'), 'utf8').trim().split(path.delimiter);
-    assert.ok(search.every(entry => path.isAbsolute(entry) && !fs.realpathSync(entry).startsWith(fs.realpathSync(dir))));
+    const dryRun = spawnSync(launch, ['not-trusted/fixture', '--dry-run', '--ref', 'main'], { cwd, env, encoding: 'utf8' });
+    assert.equal(dryRun.status, 0, dryRun.stderr);
+    assert.match(dryRun.stdout, /no devcontainer config/);
+  }
+  for (const search of fs.readFileSync(path.join(env.HOME, 'gh-path'), 'utf8').trim().split('\n')) {
+    assert.ok(search.split(path.delimiter).every(entry => path.isAbsolute(entry) && !fs.realpathSync(entry).startsWith(fs.realpathSync(dir))));
   }
 });
 

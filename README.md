@@ -131,13 +131,15 @@ fails closed. Even with `--trust`:
   resolved Feature metadata and stops if it finds an `initializeCommand`.
   This still does not make arbitrary build/install code safe.
 
-Install host tools outside the exercise clone. Both scripts exclude workspace
-directories, relative entries and `node_modules/.bin` from `PATH` before
-running Node or other host commands. When you list exercises from inside a
-clone, discovery excludes that enclosing checkout. Even with `--dir .`, `npx`
-runs outside the clone so it doesn't use the exercise's npm configuration or
-local CLI package. Trusted launches use the launcher's checkout; restricted
-launches use the private state directory.
+Install host tools outside the exercise clone. Before running Node or other
+host commands, both scripts exclude the destination, the enclosing checkout,
+relative entries and `node_modules/.bin` from `PATH`. This also applies to
+`--dry-run`. Use a normalized `--dir` path: `../new-clone` works, but
+`missing/../clone` is refused if `missing` doesn't exist.
+
+Even with `--dir .`, `npx` runs outside the clone so it doesn't use the
+exercise's npm configuration or local CLI package. Trusted launches use the
+launcher's checkout; restricted launches use the private state directory.
 
 For trusted owners, the launcher passes an existing `GH_TOKEN` or the credential
 from `gh auth token --hostname github.com` using the CLI's `--remote-env`.
