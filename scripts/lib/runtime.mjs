@@ -293,7 +293,7 @@ function cliEnvironment(env, trusted) {
   // The CLI expands host variables in image metadata before returning it for inspection.
   const safe = trusted ? { ...env } : {};
   if (!trusted) {
-    for (const key of ['PATH', 'HOME', 'USER', 'TMPDIR', 'LANG', 'TERM', 'XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME',
+    for (const key of ['PATH', 'HOME', 'USER', 'LANG', 'TERM', 'XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME',
       'XDG_DATA_HOME', 'SSH_AUTH_SOCK', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'DOCKER_CERT_PATH',
       'DOCKER_TLS', 'DOCKER_TLS_VERIFY', 'DOCKER_DEFAULT_PLATFORM', 'CONTAINER_HOST', 'CONTAINER_CONNECTION',
       'CONTAINER_SSHKEY', 'PODMAN_CONNECTIONS_CONF', 'CONTAINERS_CONF', 'CONTAINERS_STORAGE_CONF', 'REGISTRY_AUTH_FILE']) {
@@ -312,7 +312,15 @@ export function cliSettings(engine, { workspace, trusted }, directory) {
   // npx searches its working directory for project configuration and locally installed packages.
   const cwd = fs.realpathSync(directory);
   if (!outsideWorkspace(workspace, cwd)) throw new Error('Run the launcher from a separate checkout outside the exercise workspace.');
-  return { cwd, env: cliEnvironment(engine.env, trusted), dockerPath: engine.dockerPath };
+  const env = cliEnvironment(engine.env, trusted);
+  if (!trusted) {
+    if (!outsideWorkspace(workspace, fs.realpathSync(os.tmpdir()))) {
+      throw new Error('Restricted launches require a temporary directory outside the workspace. Set TMPDIR.');
+    }
+    // Even an external TMPDIR can be mounted into a different exercise.
+    env.TMPDIR = cwd;
+  }
+  return { cwd, env, dockerPath: engine.dockerPath };
 }
 
 const imageReference = /^[a-z\d][a-z\d._:/@-]*$/i;
@@ -428,13 +436,8 @@ export function writeAdapters(workspace, configPath, adapted) {
 
 export async function withCLIOverride(context, local, config, use) {
   if (context.trusted) return use(local, context);
-  const { workspace, configDir } = context;
-  // Keep the checked configuration out of the container-writable clone.
-  const temp = fs.realpathSync(os.tmpdir());
-  if (!outsideWorkspace(workspace, temp)) {
-    throw new Error('Restricted launches require a temporary directory outside the workspace. Set TMPDIR.');
-  }
-  const dir = fs.mkdtempSync(path.join(temp, 'skills-launcher-'));
+  const { workspace, configDir, stateRoot } = context;
+  const dir = fs.mkdtempSync(path.join(stateRoot, 'override-'));
   const override = path.join(dir, 'devcontainer.local.json');
   const dockerfile = path.join(dir, 'Dockerfile');
   const options = { flag: 'wx', mode: 0o600 };

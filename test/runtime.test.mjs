@@ -672,6 +672,31 @@ test('restricted launch refuses a temporary directory inside the workspace', t =
   assert.match(result.stderr, /temporary directory outside the workspace/);
 });
 
+test('restricted snapshots stay private when TMPDIR points into a different mounted workspace', t => {
+  const first = restrictedLauncher(t);
+  const started = first.run('desktop');
+  assert.equal(started.status, 0, started.stderr);
+  const { dir, file, env, run, stub } = restrictedLauncher(t);
+  env.HOME = first.env.HOME;
+  env.TMPDIR = path.join(first.dir, 'tmp');
+  fs.mkdirSync(env.TMPDIR);
+  fs.writeFileSync(file, JSON.stringify({ build: { dockerfile: '../Dockerfile' } }));
+  fs.writeFileSync(path.join(dir, 'Dockerfile'), 'FROM scratch\n');
+  stub('npx', `if [ "$3" = read-configuration ]; then
+    printf '%s\\n' "$9" "$TMPDIR" > "$HOME/paths"
+    echo '{"mergedConfiguration":{}}'
+  elif [ "$3" = up ]; then cat "$9" > "$HOME/snapshot"; fi`);
+  const result = run('desktop');
+  assert.equal(result.status, 0, result.stderr);
+  const [override, temp] = fs.readFileSync(path.join(env.HOME, 'paths'), 'utf8').trim().split('\n');
+  const state = fs.realpathSync(path.join(env.HOME, '.skills-docker-devcontainer'));
+  assert.equal(path.dirname(path.dirname(override)), state);
+  assert.equal(temp, state);
+  const snapshot = JSON.parse(fs.readFileSync(path.join(env.HOME, 'snapshot'), 'utf8'));
+  assert.equal(path.dirname(snapshot.build.dockerfile), path.dirname(override));
+  assert.equal(fs.existsSync(path.dirname(override)), false);
+});
+
 test('rebuild never follows a symlink in place of launcher state', t => {
   const { run, stateFiles } = restrictedLauncher(t);
   const target = workspace(t).file;

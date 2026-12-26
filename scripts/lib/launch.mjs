@@ -141,7 +141,7 @@ async function main() {
   let token;
   if (policy.forwardToken) token = process.env.GH_TOKEN || (useGh ? githubCLI(['auth', 'token']) : undefined);
   if (policy.forwardToken && !token) console.warn('WARNING: no GH_TOKEN/gh credential available; token will not be forwarded.');
-  await withCLIOverride(policyContext, local, adapted.config, async (override, context) => {
+  await withCLIOverride({ ...policyContext, stateRoot }, local, adapted.config, async (override, context) => {
     const common = ['--workspace-folder', workspace, '--config', source.absolute, '--override-config', override,
       '--docker-path', engine.dockerPath, '--id-label', `skills.launcher.workspace=${workspace}`,
       '--id-label', `skills.launcher.repository=${repository.slug.toLowerCase()}`];

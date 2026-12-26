@@ -185,9 +185,11 @@ npx --yes @devcontainers/cli up \
 
 `--override-config` supplies the complete configuration, not a merge. For
 restricted launches, the launcher skips adjacent files and Git exclusions.
-It writes the checked configuration to a private temporary directory outside the
-workspace and uses it for `read-configuration`, `up` and `exec`, then removes
-it. A running container cannot change that copy through the workspace mount.
+It writes the checked configuration to a temporary subdirectory of the private
+`~/.skills-docker-devcontainer` directory, uses it for `read-configuration`,
+`up` and `exec`, then removes it. The restricted CLI also uses this private
+state directory for `TMPDIR`, so another exercise's writable mount cannot
+become the location for these files.
 `--config` still points to the original file so relative paths resolve as before.
 For restricted builds, the same temporary directory holds the inspected
 Dockerfile and its optional `.dockerignore`; the engine receives the absolute
