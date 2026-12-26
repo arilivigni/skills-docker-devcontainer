@@ -21,6 +21,13 @@ test('JSONC handles comments and trailing commas without touching string content
   assert.throws(() => parseJSONC('{"a": ,}'), /invalid JSONC/);
 });
 
+test('JSONC line comments stop at CR, LF or CRLF and may end at EOF', () => {
+  for (const end of ['\r', '\n', '\r\n']) {
+    const text = ['{ // first', '"value": "// literal", // second', '"enabled": true,', '} // end'].join(end);
+    assert.deepEqual(parseJSONC(text), { value: '// literal', enabled: true });
+  }
+});
+
 test('local env parity preserves upstream env without pretending to be Codespaces', async () => {
   const { config } = await adaptConfig({ containerEnv: { EXISTING: 'yes', CODESPACES: 'true', CODESPACE_NAME: 'x' },
     remoteEnv: { CODESPACES: 'true', KEEP: 'yes' } }, context);
@@ -48,6 +55,21 @@ test('Compose publications already present upstream are not duplicated', async (
   assert.equal(result.ports[0].host, 3100);
   assert.equal(result.compose.services.app.ports, undefined);
   assert.equal(result.compose.services.db, undefined);
+});
+
+test('dynamic Compose publications stay engine-managed and never consume a cached port', async () => {
+  const config = fixture('compose.json');
+  const composePorts = [{ service: 'app', container: 3000, host: 0 }, { service: 'db', container: 5432, host: 0 },
+    { service: 'db', container: 5432, host: 5444 }];
+  const first = await adaptConfig(config, { ...context, composePorts });
+  const cachedHosts = first.ports.map(port => port.host);
+  assert.deepEqual(cachedHosts, [5444]);
+  assert.equal(first.compose.services.app.ports, undefined);
+  assert.match(first.warnings[0], /dynamic.*app:3000/);
+  const reused = await adaptConfig(config, { ...context, composePorts, cachedHosts,
+    allocate: () => assert.fail('reuse must not allocate additional ports') });
+  assert.deepEqual(reused, first);
+  await assert.rejects(adaptConfig({ ...config, appPort: 3000 }, { ...context, composePorts }), /Required local port 3000.*dynamic/);
 });
 
 test('Compose serializes sidecar names that are also object properties', async () => {

@@ -13,8 +13,8 @@ export function parseJSONC(text, name = 'configuration') {
       quoted = true;
       clean += c;
     } else if (c === '/' && text[i + 1] === '/') {
-      while (i < text.length && text[i] !== '\n') i++;
-      clean += '\n';
+      while (i < text.length && text[i] !== '\n' && text[i] !== '\r') i++;
+      if (i < text.length) clean += text[i];
     } else if (c === '/' && text[i + 1] === '*') {
       const end = text.indexOf('*/', i + 2);
       if (end < 0) throw new Error(`${name}: unterminated JSONC comment.`);

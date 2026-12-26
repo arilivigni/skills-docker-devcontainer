@@ -197,9 +197,11 @@ export function composePublications(config, configDir, workspace, engine) {
   });
   const merged = JSON.parse(command(engine.dockerPath, ['compose', ...args, 'config', '--format', 'json'], { env }));
   return Object.entries(merged.services).flatMap(([service, definition]) =>
-    (definition.ports || []).filter(port => port.published && port.protocol !== 'udp').map(port => {
-      if (!/^\d+$/.test(String(port.published))) throw new Error('Compose port ranges require an explicit local override.');
-      return { service, container: +port.target, host: +port.published, address: port.host_ip };
+    (definition.ports || []).filter(port => port.protocol !== 'udp').map(port => {
+      // Both an omitted host port and "0" tell Compose to let the engine choose.
+      const published = port.published ?? 0;
+      if (!/^\d+$/.test(String(published))) throw new Error('Compose port ranges require an explicit local override.');
+      return { service, container: +port.target, host: +published, address: port.host_ip };
     }));
 }
 

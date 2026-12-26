@@ -137,7 +137,8 @@ token; use the least-privileged credential possible.
 
 ## What the local adapter changes
 
-The JSONC parser supports comments and trailing commas. For trusted owners,
+The JSONC parser supports comments with LF, CRLF or CR line endings and
+trailing commas. For trusted owners,
 the launcher writes `devcontainer.local.json` **next to** the selected config
 and excludes it through the clone's `.git/info/exclude`. It refuses to overwrite
 tracked files or an unrelated user-owned adapter. Adapter, state and Git
@@ -181,7 +182,10 @@ service environment and publications, because Compose ignores `runArgs` and
 `containerEnv`. For trusted owners, the port check expands workspace and
 `${localEnv:NAME}` / `${env:NAME:default}` references in Compose file paths.
 Upstream Compose mounts and explicit publications remain in effect, including
-any non-loopback bindings.
+any non-loopback bindings. When Compose assigns a host port dynamically
+(omitted or `0`), the launcher leaves that publication to the engine instead
+of adding or caching a second mapping. Check `docker ps` or `podman ps` for
+the assigned port. Use a fixed host port for `requireLocalPort` or `appPort`.
 
 On reuse, the launcher regenerates the adapter from the policy-checked config.
 It caches only a configuration fingerprint and host port numbers. Each cache

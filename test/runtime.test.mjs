@@ -368,6 +368,17 @@ test('Compose does not need publication inspection without adapter-managed ports
   assert.deepEqual(composePublications({ dockerComposeFile: 'compose.yml' }, '.', '.', { dockerPath: 'not-invoked' }), []);
 });
 
+test('Compose recognizes omitted and zero host ports as dynamic TCP publications', t => {
+  const { dir } = workspace(t);
+  const engine = path.join(dir, 'docker');
+  const ports = [{ target: 3000 }, { target: 3001, published: '0' }, { target: 3002, published: 0 },
+    { target: 3003, published: '0', protocol: 'udp' }];
+  fs.writeFileSync(engine, `#!/bin/sh\necho '${JSON.stringify({ services: { app: { ports } } })}'\n`, { mode: 0o755 });
+  const config = { dockerComposeFile: 'compose.yml', service: 'app', forwardPorts: [3000, 3001, 3002, 3003] };
+  assert.deepEqual(composePublications(config, dir, dir, { dockerPath: engine }),
+    [3000, 3001, 3002].map(container => ({ service: 'app', container, host: 0, address: undefined })));
+});
+
 test('Compose publication inspection resolves trusted paths using the CLI environment and keeps host IPs', t => {
   const { dir, file } = workspace(t);
   const engine = path.join(dir, 'docker');

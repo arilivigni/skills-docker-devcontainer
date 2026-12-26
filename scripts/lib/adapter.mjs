@@ -97,21 +97,31 @@ export async function availablePort(port) {
 export async function adaptConfig(config, { repository, user, allocate = availablePort, cachedHosts, composePorts = [] }) {
   const local = structuredClone(config);
   const warnings = [];
-  const ports = requestedPorts(config);
-  const existing = ports.length ? (config.dockerComposeFile ? composePorts : explicitPublications(config.runArgs)) : [];
-  const allocated = [];
-  if (cachedHosts && cachedHosts.length !== ports.length) throw new Error('Cached port count changed. Use --rebuild.');
-  for (const [index, port] of ports.entries()) {
+  const requested = requestedPorts(config);
+  const existing = requested.length ? (config.dockerComposeFile ? composePorts : explicitPublications(config.runArgs)) : [];
+  const ports = [];
+  for (const port of requested) {
     const publications = existing.filter(item => item.container === port.container && item.service === port.service &&
       (!port.address || !item.address || item.address === '0.0.0.0' || item.address === port.address));
-    const publication = publications.find(item => item.host === port.host) || publications[0];
+    const publication = publications.find(item => item.host === port.host) || publications.find(item => item.host !== 0);
     if (publication) {
-      if (port.required && port.host !== publication.host) throw new Error(`Required local port ${port.host} conflicts with runArgs publication ${publication.host}.`);
-      port.host = publication.host;
+      if (port.required && port.host !== publication.host) {
+        throw new Error(`Required local port ${port.host} conflicts with ${config.dockerComposeFile ? 'Compose' : 'runArgs'} publication ${publication.host}.`);
+      }
+      port.host = portNumber(publication.host);
       port.address = publication.address || '0.0.0.0';
       port.required = true;
       port.explicit = true;
+    } else if (publications.length) {
+      if (port.required) throw new Error(`Required local port ${port.host} cannot be guaranteed by a dynamic Compose publication. Specify a fixed host port.`);
+      warnings.push(`Compose assigns a dynamic host port for ${port.service}:${port.container}. Check the engine's port listing after startup.`);
+      continue;
     }
+    ports.push(port);
+  }
+  const allocated = [];
+  if (cachedHosts && cachedHosts.length !== ports.length) throw new Error('Cached port count changed. Use --rebuild.');
+  for (const [index, port] of ports.entries()) {
     const address = port.address || '127.0.0.1';
     const conflicts = host => {
       const bound = other => other.host === host && overlaps(address, other.address);
