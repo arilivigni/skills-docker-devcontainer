@@ -142,7 +142,9 @@ async function main() {
   if (policy.forwardToken) token = process.env.GH_TOKEN || (useGh ? githubCLI(['auth', 'token']) : undefined);
   if (policy.forwardToken && !token) console.warn('WARNING: no GH_TOKEN/gh credential available; token will not be forwarded.');
   await withCLIOverride({ ...policyContext, stateRoot }, local, adapted.config, async (override, context) => {
-    const common = ['--workspace-folder', workspace, '--config', source.absolute, '--override-config', override,
+    // The CLI locates its lockfile beside --config, not --override-config.
+    const configArgs = context.featureLock ? ['--config', override] : ['--config', source.absolute, '--override-config', override];
+    const common = ['--workspace-folder', workspace, ...configArgs,
       '--docker-path', engine.dockerPath, '--id-label', `skills.launcher.workspace=${workspace}`,
       '--id-label', `skills.launcher.repository=${repository.slug.toLowerCase()}`];
     if (!policy.trusted) {
@@ -152,7 +154,10 @@ async function main() {
     if (token) common.push('--remote-env', `GH_TOKEN=${token}`);
     console.log(`Local publications: ${JSON.stringify(adapted.ports)}`);
     if (existing.length && !options.rebuild) console.warn('WARNING: reusing an existing container; use --rebuild to apply image, environment or port changes.');
-    await runCLI(['up', ...common, ...(options.rebuild ? ['--remove-existing-container', '--build-no-cache'] : [])], { ...cli, token });
+    const up = ['up', ...common];
+    if (context.featureLock) up.push('--frozen-lockfile');
+    if (options.rebuild) up.push('--remove-existing-container', '--build-no-cache');
+    await runCLI(up, { ...cli, token });
     console.log(`Exercise ready in ${workspace}`);
     if (!options.noShell) await runCLI(['exec', ...common, 'bash'], { ...cli, token, interactive: true });
   });

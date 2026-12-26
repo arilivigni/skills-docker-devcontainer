@@ -146,10 +146,12 @@ fails closed. Even with `--trust`:
   `FROM image` or `FROM image AS stage` lines; variable bases and other forms
   that cannot be checked are refused. The CLI receives only basic runtime and
   engine settings, not the full host environment.
-- Use published Features. Local Features, including dependencies, can change
-  between inspection and startup and are refused. The launcher also checks
-  resolved Feature metadata and stops if it finds an `initializeCommand`.
-  This still does not make arbitrary build/install code safe.
+- Use fully qualified OCI Features or direct HTTPS Feature archives. Tags
+  work: the launcher checks the resolved metadata and freezes the digest of
+  each Feature and its `dependsOn` dependencies for startup. Local Features,
+  missing or unverifiable digests, conflicts with an existing workspace
+  lockfile and metadata containing `initializeCommand` are refused. This
+  still does not make arbitrary build/install code safe.
 
 Install host tools outside the exercise clone. Before running Node or other
 host commands, both scripts exclude the destination (including symlinked
@@ -197,7 +199,12 @@ It writes the checked configuration to a temporary subdirectory of the private
 `up` and `exec`, then removes it. The restricted CLI also uses this private
 state directory for `TMPDIR`, so another exercise's writable mount cannot
 become the location for these files.
-`--config` still points to the original file so relative paths resolve as before.
+Without Features, `--config` still points to the original file so relative
+paths resolve as before. With Features, the CLI looks for its lockfile next to
+`--config`, so the launcher uses the private `devcontainer.json` directly and
+runs `up --frozen-lockfile` with a private `devcontainer-lock.json` built from
+inspection. It removes both files afterward without writing a workspace lock.
+This freezes a single launch, not future launches of a mutable tag.
 For restricted builds, the same temporary directory holds the inspected
 Dockerfile and its optional `.dockerignore`; the engine receives the absolute
 workspace root as the build context.
@@ -315,8 +322,11 @@ started container agreed on `remoteUser: vscode`, `init: true` and both
 `postCreateCommand` entries. Both hooks ran as `vscode` and saw the checked
 Dockerfile's environment value even after the original file changed between
 inspection and `up`. A separate Feature declaring `initializeCommand` was
-rejected before `up`. The CLI fetched the Feature during both inspection and
-startup; use a digest, not a mutable tag, to keep those inputs identical.
+rejected before `up`. In a follow-up check the loopback registry stopped
+serving both a Feature tag and its dependency's tag after inspection. With
+the private frozen lockfile, `up` fetched both manifests by digest, installed
+both Features and ran the lifecycle hook as `vscode`. A second launch reused
+the same container. No lockfile was written to the clone.
 See CLI 0.92.0's [metadata inspection](https://github.com/devcontainers/cli/blob/38106be70f3ae96eb8632ef2f0568e927b454d19/src/spec-node/devContainersSpecCLI.ts#L1189-L1198)
 and [startup merge](https://github.com/devcontainers/cli/blob/38106be70f3ae96eb8632ef2f0568e927b454d19/src/spec-node/singleContainer.ts#L29-L40).
 

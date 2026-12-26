@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { localConfig, readLauncherFile, writeAdapters, fetchWorkspace, inspectMetadata, managedContainers,
   statePath, composeProject, composePublications } from '../scripts/lib/runtime.mjs';
@@ -584,6 +585,94 @@ test('restricted startup refuses local dependencies in the resolved Feature set'
   const result = run('desktop');
   assert.equal(result.status, 1);
   assert.match(result.stderr, /local Feature/i);
+});
+
+test('restricted up freezes inspected Feature tags and dependencies outside the clone', t => {
+  const { file, env, run, stub } = restrictedLauncher(t, { shell: true });
+  const direct = 'ghcr.io/owner/features/app:1';
+  const dependency = 'ghcr.io/owner/features/tool:2';
+  const feature = (id, digit, dependsOn) => {
+    const manifest = { schemaVersion: 2, layers: [{ digest: `sha256:${digit.repeat(64)}` }] };
+    const digest = `sha256:${createHash('sha256').update(JSON.stringify(manifest)).digest('hex')}`;
+    return { sourceInformation: { type: 'oci', userFeatureId: id, manifest, manifestDigest: digest,
+      featureRef: { registry: 'ghcr.io', path: id.split(':')[0].slice('ghcr.io/'.length) } }, computedDigest: digest,
+      features: [{ version: `${digit}.0.0`, dependsOn }] };
+  };
+  const app = feature(direct, '1', { [dependency]: {} });
+  const tool = feature(dependency, '2');
+  fs.writeFileSync(file, JSON.stringify({ image: 'example.invalid/base', features: { [direct]: {} } }));
+  const start = featureSets => {
+    const inspection = { mergedConfiguration: {}, featuresConfiguration: { featureSets } };
+    stub('npx', `case "$3" in
+      read-configuration)
+        case " $* " in *" --frozen-lockfile "*) exit 2 ;; esac
+        echo "$7" > "$HOME/config-path"
+        echo '${JSON.stringify(inspection)}' ;;
+      features) echo '{}' ;;
+      up)
+        case " $* " in *" --frozen-lockfile "*) ;; *) exit 3 ;; esac
+        [ "$7" = "$(cat "$HOME/config-path")" ] || exit 4
+        cat "$(dirname "$7")/devcontainer-lock.json" > "$HOME/up-lock" ;;
+      exec) case " $* " in *" --frozen-lockfile "*) exit 5 ;; esac ;;
+    esac`);
+    return run('desktop');
+  };
+  const originalLock = path.join(path.dirname(file), 'devcontainer-lock.json');
+  const result = start([tool, app]);
+  assert.equal(result.status, 0, result.stderr);
+  const configPath = fs.readFileSync(path.join(env.HOME, 'config-path'), 'utf8').trim();
+  assert.equal(path.dirname(path.dirname(configPath)), fs.realpathSync(path.join(env.HOME, '.skills-docker-devcontainer')));
+  assert.equal(fs.existsSync(path.dirname(configPath)), false);
+  assert.equal(fs.existsSync(originalLock), false);
+  const { features } = JSON.parse(fs.readFileSync(path.join(env.HOME, 'up-lock'), 'utf8'));
+  assert.deepEqual(Object.keys(features), [direct, dependency]);
+  assert.deepEqual(features[direct].dependsOn, [dependency]);
+  assert.equal(features[direct].integrity, app.computedDigest);
+  assert.equal(features[dependency].resolved, `ghcr.io/owner/features/tool@${tool.computedDigest}`);
+  const refused = (sets, reason) => {
+    const attempt = start(sets);
+    assert.equal(attempt.status, 1);
+    assert.match(attempt.stderr, reason);
+    const snapshot = fs.readFileSync(path.join(env.HOME, 'config-path'), 'utf8').trim();
+    assert.equal(fs.existsSync(path.dirname(snapshot)), false);
+  };
+  refused([], /incomplete.*Feature/i);
+  refused([app], /incomplete.*Feature/i);
+  refused([{ ...tool, computedDigest: undefined }, app], /Feature.*digest/i);
+  refused([{ ...tool, sourceInformation: { ...tool.sourceInformation, manifest: {} } }, app], /manifest.*digest/i);
+  const upstream = JSON.stringify({ features: { [dependency]: { integrity: `sha256:${'3'.repeat(64)}` } } });
+  fs.writeFileSync(originalLock, upstream);
+  refused([tool, app], /workspace.*lockfile/i);
+  assert.equal(fs.readFileSync(originalLock, 'utf8'), upstream);
+});
+
+test('restricted archive Features check the actual pinned metadata and clean up after a failed up', t => {
+  const { file, env, run, stub } = restrictedLauncher(t);
+  const url = 'https://example.invalid/devcontainer-feature-tool.tgz';
+  const digest = `sha256:${'a'.repeat(64)}`;
+  const cachePath = path.join(fs.realpathSync(env.HOME), '.skills-docker-devcontainer', 'fixture');
+  fs.mkdirSync(cachePath, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, JSON.stringify({ image: 'example.invalid/base', features: { [url]: {} } }));
+  const set = { sourceInformation: { type: 'direct-tarball', userFeatureId: url, tarballUri: url },
+    computedDigest: digest, features: [{ version: '1.0.0', cachePath }] };
+  const inspection = { mergedConfiguration: {}, featuresConfiguration: { featureSets: [set] } };
+  stub('npx', `case "$3" in
+    read-configuration) echo '${JSON.stringify(inspection)}' ;;
+    up)
+      echo "$7" > "$HOME/config-path"
+      cat "$(dirname "$7")/devcontainer-lock.json" > "$HOME/up-lock"
+      exit 7 ;;
+  esac`);
+  const metadata = path.join(cachePath, 'devcontainer-feature.json');
+  fs.writeFileSync(metadata, '{"privileged":true}');
+  assert.match(run('desktop').stderr, /elevated privileges/);
+  assert.equal(fs.existsSync(path.join(env.HOME, 'config-path')), false);
+  fs.writeFileSync(metadata, '{"version":"1.0.0"}');
+  assert.match(run('desktop').stderr, /exit 7/);
+  const lock = JSON.parse(fs.readFileSync(path.join(env.HOME, 'up-lock'), 'utf8'));
+  assert.deepEqual(lock.features[url], { version: '1.0.0', resolved: url, integrity: digest });
+  const snapshot = fs.readFileSync(path.join(env.HOME, 'config-path'), 'utf8').trim();
+  assert.equal(fs.existsSync(path.dirname(snapshot)), false);
 });
 
 test('restricted Dockerfile builds check raw base image labels before the CLI can substitute them', t => {

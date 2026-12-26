@@ -373,6 +373,58 @@ function dockerfileImages(file) {
   return images;
 }
 
+function pinnedFeatureSource(source, integrity, cli) {
+  const id = source.userFeatureId;
+  if (source.type === 'direct-tarball' && id.startsWith('https://') && source.tarballUri === id) return id;
+  const ref = source.featureRef;
+  if (source.type !== 'oci' || !ref?.registry || !ref.path || !id.includes('/') ||
+      source.manifestDigest !== integrity || !source.manifest || (ref.digest && ref.digest !== integrity)) {
+    throw new Error('Restricted launches require a verifiable published Feature source and digest.');
+  }
+  const resolved = `${ref.registry}/${ref.path}@${integrity}`;
+  // For tags the CLI can take the digest from a registry header. Verify it against the inspected manifest.
+  const manifest = JSON.stringify(source.manifest);
+  if (id !== resolved && `sha256:${createHash('sha256').update(manifest).digest('hex')}` !== integrity) {
+    // The original bytes may use different whitespace. A digest lookup verifies the bytes before parsing.
+    const verified = JSON.parse(command('npx', ['--yes', '@devcontainers/cli', 'features', 'info', 'manifest',
+      resolved, '--output-format', 'json'], cli));
+    if (verified.canonicalId !== resolved || JSON.stringify(verified.manifest) !== manifest) {
+      throw new Error('Inspected Feature manifest does not match its digest.');
+    }
+  }
+  return resolved;
+}
+
+function freezeFeatures(config, sets, { workspace, configDir, featureLock }, cli) {
+  const required = new Set(Object.keys(config.features));
+  const entries = new Map();
+  const name = configDir === workspace ? '.devcontainer-lock.json' : 'devcontainer-lock.json';
+  const existing = readLauncherFile(workspace, path.join(configDir, name));
+  const pins = existing?.trim() ? JSON.parse(existing)?.features : {};
+  if (!pins || typeof pins !== 'object' || Array.isArray(pins)) throw new Error('Invalid workspace Feature lockfile.');
+  for (const set of sets) {
+    const { sourceInformation: source, computedDigest: integrity } = set;
+    const id = source?.userFeatureId;
+    const feature = set.features?.[0];
+    if (!id || typeof id !== 'string' || set.features?.length !== 1 || !feature?.version ||
+        typeof feature.version !== 'string' || typeof integrity !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(integrity) ||
+        (entries.has(id) && entries.get(id).integrity !== integrity)) {
+      throw new Error('Restricted launches require an unambiguous Feature version and digest for every dependency.');
+    }
+    if (Object.hasOwn(pins, id) && pins[id]?.integrity !== integrity) {
+      throw new Error('Inspected Feature digest conflicts with the workspace lockfile. Review the pinned versions before launching.');
+    }
+    const resolved = pinnedFeatureSource(source, integrity, cli);
+    const dependsOn = Object.keys(feature.dependsOn || {});
+    for (const dependency of dependsOn) required.add(dependency);
+    entries.set(id, { version: feature.version, resolved, integrity, dependsOn: dependsOn.length ? dependsOn : undefined });
+  }
+  if ([...required].some(id => !entries.has(id))) throw new Error('Incomplete Feature dependency graph from the CLI.');
+  // The CLI compares the entire generated lockfile, including key order, before building.
+  const features = Object.fromEntries([...entries].sort(([a], [b]) => a.localeCompare(b)));
+  fs.writeFileSync(featureLock, JSON.stringify({ features }), { flag: 'wx', mode: 0o600 });
+}
+
 export function inspectMetadata(config, common, cli, context, repository, policy) {
   function check(entry) {
     // Unlike the source config, resolved metadata cannot be rewritten before the CLI uses it.
@@ -396,11 +448,22 @@ export function inspectMetadata(config, common, cli, context, repository, policy
     ...common, '--include-merged-configuration', '--include-features-configuration'], cli));
   if (!inspection.mergedConfiguration) throw new Error('CLI did not return merged metadata; restricted execution refused.');
   if (inspection.configuration) check(inspection.configuration);
-  for (const set of inspection.featuresConfiguration?.featureSets || []) {
+  const sets = inspection.featuresConfiguration?.featureSets ?? [];
+  for (const set of sets) {
     if (set.sourceInformation?.type === 'file-path') throw new Error('Restricted launches cannot use local Feature dependencies.');
-    for (const feature of set.features || []) check(feature);
+    for (const feature of set.features || []) {
+      check(feature);
+      if (set.sourceInformation?.type === 'direct-tarball') {
+        // The CLI merges an earlier metadata fetch over the archive whose digest it reports.
+        const file = path.join(feature.cachePath, 'devcontainer-feature.json');
+        const raw = readLauncherFile(context.stateRoot, file);
+        if (raw === undefined) throw new Error('Missing metadata for the inspected Feature archive.');
+        check(parseConfigObject(raw, file));
+      }
+    }
   }
   const merged = check(inspection.mergedConfiguration);
+  if (context.featureLock) freezeFeatures(config, sets, context, cli);
   console.log('Resolved image/Feature policy:\n' + summary(merged, repository, policy));
 }
 
@@ -495,7 +558,8 @@ export async function withCLIOverride(context, local, config, use) {
   if (context.trusted) return use(local, context);
   const { workspace, configDir, stateRoot } = context;
   const dir = fs.mkdtempSync(path.join(stateRoot, 'override-'));
-  const override = path.join(dir, 'devcontainer.local.json');
+  const override = path.join(dir, 'devcontainer.json');
+  const featureLock = path.join(dir, 'devcontainer-lock.json');
   const dockerfile = path.join(dir, 'Dockerfile');
   const options = { flag: 'wx', mode: 0o600 };
   try {
@@ -514,10 +578,11 @@ export async function withCLIOverride(context, local, config, use) {
       build[key] = dockerfile;
       context = { ...context, privateDockerfile: dockerfile };
     }
+    if (Object.keys(snapshot.features || {}).length) context = { ...context, featureLock };
     fs.writeFileSync(override, JSON.stringify(snapshot), options);
     return await use(override, context);
   } finally {
-    for (const file of [override, dockerfile, `${dockerfile}.dockerignore`]) fs.rmSync(file, { force: true });
+    for (const file of [override, featureLock, dockerfile, `${dockerfile}.dockerignore`]) fs.rmSync(file, { force: true });
     fs.rmdirSync(dir);
   }
 }
