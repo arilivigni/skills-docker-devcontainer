@@ -155,6 +155,46 @@ test('a recorded workspace cannot change its repository by changing the local or
   }
 });
 
+test('recorded workspaces exclude both nested clones and enclosing clones, not siblings or reuse', t => {
+  for (const childFirst of [false, true]) {
+    const { dir, env } = restrictedLauncher(t);
+    const child = path.join(dir, 'child');
+    fs.renameSync(workspace(t).dir, child);
+    const start = root => spawnSync(launch, ['not-trusted/fixture', '--dir', root, '--trust', '--no-shell'],
+      { env, encoding: 'utf8' });
+    const [first, other] = childFirst ? [child, dir] : [dir, child];
+    const started = start(first);
+    assert.equal(started.status, 0, started.stderr);
+    const refused = start(other);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /overlap.*--dir/i);
+    assert.doesNotMatch(refused.stdout, /What will run/);
+    const reused = start(first);
+    assert.equal(reused.status, 0, reused.stderr);
+    if (childFirst) {
+      const sibling = path.join(dir, 'child-two');
+      fs.renameSync(workspace(t).dir, sibling);
+      const result = start(sibling);
+      assert.equal(result.status, 0, result.stderr);
+    }
+  }
+});
+
+test('a new destination behind a symlink into a recorded workspace is refused before cloning', t => {
+  const { dir, env, run, stub } = restrictedLauncher(t);
+  const started = run('desktop');
+  assert.equal(started.status, 0, started.stderr);
+  const alias = path.join(env.HOME, 'alias');
+  fs.symlinkSync(dir, alias, 'dir');
+  stub('gh', `if [ "$1 $2" = 'repo clone' ]; then echo called > "$HOME/clone-called"; exit 2; fi`);
+  const target = path.join(alias, 'missing', 'child');
+  const result = spawnSync(launch, ['skills/fixture', '--dir', target, '--no-shell'], { env, encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /overlap.*--dir/i);
+  assert.equal(fs.existsSync(path.join(dir, 'missing')), false);
+  assert.equal(fs.existsSync(path.join(env.HOME, 'clone-called')), false);
+});
+
 test('unverified and legacy workspaces require restricted consent even for an allowlisted owner', t => {
   const { dir, env, file, run, lastOverride, stub } = restrictedLauncher(t);
   env.SKILLS_TRUSTED_OWNERS = 'not-trusted';

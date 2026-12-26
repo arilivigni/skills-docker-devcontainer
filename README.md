@@ -76,6 +76,9 @@ reset or silently updated**. The launcher compares `HEAD` with the requested
 ref through the GitHub API instead of fetching via
 the workspace's Git settings. A different commit needs another `--dir`. Use
 a standalone clone with its own `.git` directory, not a linked Git worktree.
+Keep exercise workspaces separate. A `--dir` inside a recorded workspace or
+containing one is refused, including through symlinks. Use sibling directories
+so one container cannot replace another workspace's mount source.
 
 Config discovery follows `.devcontainer/devcontainer.json`, then
 `.devcontainer.json`, then `.devcontainer/<name>/devcontainer.json`. Multiple

@@ -85,6 +85,11 @@ export function verifyWorkspaceOrigin(workspace, slug) {
 }
 
 export async function fetchWorkspace(repository, workspace, useGh) {
+  // Resolve an existing ancestor before creating directories for a new clone.
+  let ancestor = workspace;
+  while (!fs.lstatSync(ancestor, { throwIfNoEntry: false })) ancestor = path.dirname(ancestor);
+  workspace = path.resolve(fs.realpathSync.native(ancestor), path.relative(ancestor, workspace));
+  assertSeparateWorkspace(workspace);
   const existing = fs.existsSync(workspace);
   if (!existing) {
     fs.mkdirSync(path.dirname(workspace), { recursive: true });
@@ -102,7 +107,7 @@ export async function fetchWorkspace(repository, workspace, useGh) {
       if (head !== requested.sha) throw new Error('Existing workspace is at a different ref; use a new --dir. No files were changed.');
     }
   }
-  workspace = fs.realpathSync(workspace);
+  workspace = fs.realpathSync.native(workspace);
   if (!existing) {
     // Only a clone we actually acquired can establish provenance. Never promote a reused checkout.
     const { dir, record, previous, clone } = workspaceRecord(workspace, repository.slug, true);
@@ -183,11 +188,11 @@ export function hostPath(workspace) {
   return dirs.join(path.delimiter);
 }
 
-function workspaceRecord(workspace, slug, create = false) {
+function privateStateDirectory(workspace, create = false) {
   if (typeof process.getuid !== 'function') {
     throw new Error('Workspace provenance requires POSIX file ownership. On Windows, use WSL with Linux-installed Node.js, npx, Git and Bash.');
   }
-  const dir = path.join(fs.realpathSync(os.homedir()), '.skills-docker-devcontainer');
+  const dir = path.join(fs.realpathSync.native(os.homedir()), '.skills-docker-devcontainer');
   if (!outsideWorkspace(workspace, dir)) {
     throw new Error('Workspace records require a private state directory outside the workspace.');
   }
@@ -196,12 +201,32 @@ function workspaceRecord(workspace, slug, create = false) {
   if (stat && (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o777) !== 0o700)) {
     throw new Error(`Expected a private state directory owned by the current user (mode 0700): ${dir}`);
   }
+  return dir;
+}
+
+function assertSeparateWorkspace(workspace, dir = privateStateDirectory(workspace)) {
+  if (!fs.existsSync(dir)) return;
+  for (const name of fs.readdirSync(dir)) {
+    if (!name.startsWith('workspace-') || !name.endsWith('.root')) continue;
+    const record = readLauncherFile(dir, path.join(dir, name));
+    const end = record?.indexOf('\0') ?? -1;
+    if (end < 1 || !path.isAbsolute(record.slice(0, end))) throw new Error(`Invalid private workspace record: ${name}`);
+    const root = record.slice(0, end);
+    if (workspace !== root && (!outsideWorkspace(root, workspace) || !outsideWorkspace(workspace, root))) {
+      throw new Error('Workspace overlaps another recorded workspace. Choose a separate --dir, not a parent or child.');
+    }
+  }
+}
+
+function workspaceRecord(workspace, slug, create = false) {
+  const dir = privateStateDirectory(workspace, create);
   // Bash reads only the first NUL-terminated field. Legacy path-only records are never proof of origin.
   const id = createHash('sha256').update(workspace).digest('hex');
   const record = path.join(dir, `workspace-${id}.root`);
   const root = `${workspace}\0`;
   const identity = `${root}${slug.toLowerCase()}\0`;
   const previous = readLauncherFile(dir, record);
+  if (create && previous === undefined) assertSeparateWorkspace(workspace, dir);
   if (previous !== undefined && previous !== root && !previous.startsWith(identity)) {
     throw new Error('Recorded workspace identity does not match the requested repository. Choose a different --dir.');
   }
@@ -228,6 +253,8 @@ export function statePath({ workspace, trusted, slug }, engine) {
     if (state.previous !== state.restricted) writeLauncherFile(state.dir, state.record, state.restricted);
     dir = state.dir;
   }
+  // A concurrent launch could have registered another root during acquisition or consent.
+  assertSeparateWorkspace(workspace);
   return path.join(dir, `skills-launcher-${id}.json`);
 }
 

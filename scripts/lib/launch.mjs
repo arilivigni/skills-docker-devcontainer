@@ -44,7 +44,7 @@ async function main() {
   const repository = resolveInput(options.input, options.ref);
   let workspace = workspacePath(options, repository);
   const existingWorkspace = fs.existsSync(workspace);
-  if (existingWorkspace) workspace = fs.realpathSync(workspace);
+  if (existingWorkspace) workspace = fs.realpathSync.native(workspace);
   // All host tools, including Git and gh before consent, inherit this search path.
   process.env.PATH = hostPath(workspace);
   if (options.down) {
