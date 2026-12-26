@@ -10,6 +10,7 @@ import { localConfig, writeAdapters, fetchWorkspace, inspectMetadata, managedCon
 import { parseJSONC } from '../scripts/lib/jsonc.mjs';
 
 const launch = fileURLToPath(new URL('../scripts/launch.sh', import.meta.url));
+const discover = fileURLToPath(new URL('../scripts/list-exercises.sh', import.meta.url));
 
 function workspace(t, configName = '.devcontainer/devcontainer.json') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skills-runtime-'));
@@ -158,7 +159,7 @@ test('discovery, inspection, cloning and account lookups stay on github.com with
     esac`);
   const input = 'https://github.com/not-trusted/fixture';
   const destination = path.join(env.HOME, 'clone');
-  for (const args of [[path.join(path.dirname(launch), 'list-exercises.sh'), '--json'],
+  for (const args of [[discover, '--json'],
     [launch, input, '--dry-run', '--ref', 'main'],
     [launch, input, '--dir', destination, '--trust', '--forward-token', '--no-shell']]) {
     const result = spawnSync('/bin/bash', args, { env, encoding: 'utf8' });
@@ -222,6 +223,27 @@ test('the shell bootstrap finds host Node outside explicit and default exercise 
     const result = spawnSync('/bin/bash', [launch, 'not-trusted/fixture', '--down', ...args],
       { cwd: args.length ? workspace : env.HOME, env, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
+  }
+});
+
+test('discovery uses host Node and gh from anywhere inside an exercise clone', t => {
+  const { dir, file, env, stub } = restrictedLauncher(t);
+  const bin = path.join(dir, 'node_modules', '.bin');
+  const alias = path.join(env.HOME, 'exercise-bin');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.symlinkSync(dir, alias, 'dir');
+  for (const command of ['dirname', 'node']) {
+    fs.writeFileSync(path.join(bin, command), '#!/bin/sh\nexit 42\n', { mode: 0o755 });
+  }
+  fs.writeFileSync(path.join(dir, 'gh'), '#!/bin/sh\nexit 42\n', { mode: 0o755 });
+  stub('gh', `printf '%s\\n' "$PATH" > "$HOME/gh-path"; echo '[]'`);
+  env.PATH = [bin, alias, '.', '', env.PATH].join(path.delimiter);
+  for (const cwd of [dir, path.dirname(file)]) {
+    const result = spawnSync(discover, ['--json'], { cwd, env, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { include: [] });
+    const search = fs.readFileSync(path.join(env.HOME, 'gh-path'), 'utf8').trim().split(path.delimiter);
+    assert.ok(search.every(entry => path.isAbsolute(entry) && !fs.realpathSync(entry).startsWith(fs.realpathSync(dir))));
   }
 });
 

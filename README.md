@@ -131,17 +131,18 @@ fails closed. Even with `--trust`:
   resolved Feature metadata and stops if it finds an `initializeCommand`.
   This still does not make arbitrary build/install code safe.
 
-Install host tools outside the exercise clone. The launcher excludes workspace
-directories and relative entries from `PATH` before running host commands,
-including Git, `gh` and cleanup. Even with `--dir .`, `npx` runs outside the
-clone so it doesn't use the exercise's npm configuration or local CLI package.
-Trusted launches use the launcher's checkout; restricted launches use the
-private state directory.
+Install host tools outside the exercise clone. Both scripts exclude workspace
+directories, relative entries and `node_modules/.bin` from `PATH` before
+running Node or other host commands. When you list exercises from inside a
+clone, discovery excludes that enclosing checkout. Even with `--dir .`, `npx`
+runs outside the clone so it doesn't use the exercise's npm configuration or
+local CLI package. Trusted launches use the launcher's checkout; restricted
+launches use the private state directory.
 
 For trusted owners, the launcher passes an existing `GH_TOKEN` or the credential
 from `gh auth token --hostname github.com` using the CLI's `--remote-env`.
-For other owners this happens only with
-`--forward-token`, separately from execution consent. No token is written into
+For other owners this happens only with `--forward-token`, separately from
+execution consent. No token is written into
 the generated config. Lifecycle commands can read and exfiltrate a forwarded
 token; use the least-privileged credential possible.
 
