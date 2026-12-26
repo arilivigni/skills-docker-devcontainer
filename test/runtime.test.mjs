@@ -788,7 +788,9 @@ test('implicit Compose files are resolved once for the adapter and publication i
       if [ "$2" = --env-file ]; then
         [ "$3" = "$COMPOSE_ENV_FILES" ] && [ "$4" = -f ] && [ "$5" = - ] || exit 3
         cat > "$HOME/selection-input"
-        echo '{"services":{"selection":{"environment":{"FILES":"base.yml|custom $$$$.yml","SEPARATOR":"|"}}}}'
+        files='base.yml|custom $$$$.yml'
+        printf '{"services":{"selection":{"environment":{"FILES":"%s","SEPARATOR":"%s"}}}}\\n' \\
+          "\${COMPOSE_FILE:-$files}" "\${COMPOSE_PATH_SEPARATOR:-|}"
         exit 0
       fi
       shift
@@ -816,6 +818,11 @@ test('implicit Compose files are resolved once for the adapter and publication i
   assert.match(fs.readFileSync(path.join(env.HOME, 'selection-input'), 'utf8'), /\$\{COMPOSE_FILE-/);
   env.COMPOSE_FILE = 'ops/explicit.yml';
   start(['ops/explicit.yml']);
+  env.COMPOSE_FILE = 'ops/base.yml|ops/dev.yml';
+  start(['ops/base.yml', 'ops/dev.yml']);
+  env.COMPOSE_PATH_SEPARATOR = ';';
+  env.COMPOSE_FILE = 'host.yml;host.override.yml';
+  start(['host.yml', 'host.override.yml']);
 });
 
 test('Compose recognizes omitted and zero host ports as dynamic TCP publications', t => {

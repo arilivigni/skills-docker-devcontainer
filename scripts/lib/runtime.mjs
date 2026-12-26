@@ -281,7 +281,11 @@ export function resolveComposeConfig(config, workspace, engine) {
   if (fs.statSync(dotenv, { throwIfNoEntry: false })?.isFile()) {
     // The CLI stops passing --env-file once we append the explicit local override.
     engine.env.COMPOSE_ENV_FILES = dotenv;
-    if (!selection) ({ files: selection, separator } = composeFileSelection(engine, workspace, dotenv));
+    if (!selection || !separator) {
+      const resolved = composeFileSelection(engine, workspace, dotenv);
+      selection ||= resolved.files;
+      separator ||= resolved.separator;
+    }
   }
   const files = selection ? selection.split(separator || path.delimiter) : ['docker-compose.yml'];
   if (!selection && fs.statSync(path.join(workspace, 'docker-compose.override.yml'), { throwIfNoEntry: false })?.isFile()) {
