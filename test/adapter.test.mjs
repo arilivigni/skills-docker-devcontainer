@@ -49,6 +49,17 @@ test('Compose preserves relative paths and uses an additional service environmen
   assert.deepEqual(original.dockerComposeFile, ['../compose.yml', 'compose.dev.yml']);
 });
 
+test('Compose leaves dollar signs and Dev Container substitutions for the CLI', async () => {
+  const original = fixture('compose.json');
+  const values = { LITERAL: '$EXAMPLE ${EXAMPLE} $$', HOST: '${localEnv:EXAMPLE:default}',
+    WORKSPACE: '${localWorkspaceFolderBasename}' };
+  Object.assign(original.containerEnv, values);
+  const { config, compose } = await adaptConfig(original, context);
+  assert.deepEqual(config.containerEnv, values);
+  assert.equal(compose.services.app.environment.EXAMPLE, 'unchanged');
+  for (const key of Object.keys(values)) assert.equal(Object.hasOwn(compose.services.app.environment, key), false);
+});
+
 test('Compose publications already present upstream are not duplicated', async () => {
   const result = await adaptConfig(fixture('compose.json'), { ...context,
     composePorts: [{ service: 'app', container: 3000, host: 3100 }, { service: 'db', container: 5432, host: 5432 }] });
@@ -100,6 +111,17 @@ test('exact port and service rules take precedence over broader port defaults', 
   const compose = { ...fixture('compose.json'), portsAttributes: { 'db:5432': { requireLocalPort: true } } };
   await assert.rejects(adaptConfig(compose, { ...context,
     composePorts: [{ service: 'db', container: 5432, host: 5544 }] }), /Required local port 5432/);
+});
+
+test('an explicit endpoint overrides local port numbers and ranges regardless of rule order', async () => {
+  const portsAttributes = { '2000-4000': { requireLocalPort: false }, 'localhost:3000': { requireLocalPort: true },
+    3001: { requireLocalPort: false }, '127.0.0.1:3001': { requireLocalPort: true } };
+  for (const endpoint of ['localhost:3000', '127.0.0.1:3001']) {
+    await assert.rejects(adaptConfig({ forwardPorts: [endpoint], portsAttributes },
+      { ...context, allocate: async port => port ? undefined : 49152 }), /Required local port/);
+  }
+  const optional = { 'localhost:3000': { requireLocalPort: false }, '3000-3010': { requireLocalPort: true } };
+  assert.equal(requestedPorts({ forwardPorts: ['localhost:3000'], portsAttributes: optional })[0].required, false);
 });
 
 test('an optional fallback cannot take a later required port', async () => {

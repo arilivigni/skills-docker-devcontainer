@@ -183,7 +183,8 @@ The adapter publishes numeric `forwardPorts` and `appPort` using loopback-bound
 TCP ports. Required local ports and explicit `appPort` mappings fail clearly if
 unavailable; optional ports can use another free host port, which is printed.
 Optional allocations never take a later required port. For `requireLocalPort`,
-exact local ports override ranges. Use `service:port` for a Compose sidecar.
+a matching `host:port` rule takes precedence over a local port number, which
+overrides a range. Use `service:port` for a Compose sidecar.
 `otherPortsAttributes` applies only when no matching rule sets attributes.
 Distinct host ports can publish the same container port.
 Existing TCP publications reserve their host ports on overlapping bind
@@ -199,8 +200,11 @@ host-port mapping:
 In **appPort**, `8080:80` means host port 8080 to container port 80.
 
 Compose uses an additional adjacent, excluded `compose.local.json` to set
-service environment and publications, because Compose ignores `runArgs` and
-`containerEnv`. For trusted owners, the port check expands workspace and
+static service environment values and publish ports. Values in `containerEnv`
+that contain `$` stay in the Dev Containers CLI configuration. This lets the
+CLI resolve `${localEnv:NAME}` and workspace references while keeping literal
+`$NAME` text out of Compose's host-variable interpolation.
+For trusted owners, the port check expands workspace and
 `${localEnv:NAME}` / `${env:NAME:default}` references in Compose file paths.
 Upstream Compose mounts and explicit publications remain in effect, including
 any non-loopback bindings. When Compose assigns a host port dynamically

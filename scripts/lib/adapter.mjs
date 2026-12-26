@@ -32,15 +32,15 @@ function requiresLocalPort(config, port, host) {
     const range = /^(\d+)-(\d+)$/.exec(key);
     const endpoint = /^([^:]+):(\d+)$/.exec(key);
     let order;
-    if (local && /^\d+$/.test(key) && +key === port) order = -1;
-    else if (endpoint && endpoint[1] === host && +endpoint[2] === port) order = port;
+    if (endpoint && endpoint[1] === host && +endpoint[2] === port) order = -2;
+    else if (local && /^\d+$/.test(key) && +key === port) order = -1;
     else if (local && range && port >= +range[1] && port <= +range[2]) order = +range[1];
     else continue;
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`Invalid portsAttributes rule: ${key}`);
     if (Object.keys(value).length) matches.push({ order, value });
   }
   if (!matches.length) return config.otherPortsAttributes?.requireLocalPort === true;
-  // Exact ports override ranges. As in VS Code, consider ranges in order of their start port.
+  // Prefer the endpoint, then the port number, then ranges in start-port order.
   matches.sort((a, b) => a.order - b.order);
   return matches.find(match => match.value.requireLocalPort !== undefined)?.value.requireLocalPort === true;
 }
@@ -183,6 +183,12 @@ export async function adaptConfig(config, { repository, user, allocate = availab
   let compose;
   if (local.dockerComposeFile) {
     if (typeof local.service !== 'string' || !/^[a-z\d][a-z\d_.-]*$/i.test(local.service)) throw new Error('Compose config requires a valid service.');
+    // The CLI resolves Dev Container variables and escapes literal dollars for Compose.
+    const cliValues = Object.entries(environment).filter(([, value]) => typeof value === 'string' && value.includes('$'));
+    if (cliValues.length) {
+      local.containerEnv = Object.fromEntries(cliValues);
+      for (const [key] of cliValues) delete environment[key];
+    } else delete local.containerEnv;
     compose = { services: Object.create(null) };
     compose.services[local.service] = { environment };
     for (const port of ports) {
@@ -191,7 +197,6 @@ export async function adaptConfig(config, { repository, user, allocate = availab
       (service.ports ||= []).push({ target: port.container, published: String(port.host), host_ip: port.address || '127.0.0.1', protocol: 'tcp' });
     }
     local.dockerComposeFile = [...(Array.isArray(local.dockerComposeFile) ? local.dockerComposeFile : [local.dockerComposeFile]), 'compose.local.json'];
-    delete local.containerEnv;
     warnings.push('Compose uses compose.local.json for environment and ports; upstream Compose ports/mounts remain in effect.');
   } else {
     local.containerEnv = environment;
