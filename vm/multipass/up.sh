@@ -28,7 +28,8 @@
 #   -n, --dry-run    show the launch command and rendered cloud-init; run nothing
 #   -h, --help       show this help
 #
-# IMAGE overrides the Ubuntu image (default: 24.04). Keep Multipass instance
+# IMAGE overrides the Ubuntu image (default: 24.04; 26.04 with --with-podman,
+# because Ubuntu 24.04 packages Podman 4.9 and the launcher needs Podman 5+). Keep Multipass instance
 # disks on a local native filesystem (APFS, NTFS, ext4...), not exFAT or FAT.
 set -euo pipefail
 
@@ -42,7 +43,9 @@ MEMORY_GB=8
 DISK_GB=40
 ENGINE=none
 YES=0; DRY_RUN=0
+IMAGE_SET=${IMAGE:+1}
 IMAGE=${IMAGE:-24.04}
+PODMAN_IMAGE=26.04
 LAUNCH_TIMEOUT=1800
 RDP_USER=ubuntu
 TEMPLATE="$(cd "$(dirname "$0")" && pwd)/cloud-init.yaml"
@@ -265,6 +268,16 @@ done
 case "$COMMAND" in
   up|down|delete|status|connect-info)
     check_name
+    if [ "$ENGINE" = podman ]; then
+      if [ -z "$IMAGE_SET" ]; then
+        IMAGE=$PODMAN_IMAGE
+      else
+        case "$IMAGE" in
+          24.04|noble|22.04|jammy|20.04|focal)
+            warn "Ubuntu $IMAGE packages Podman older than 5; scripts/launch.sh --engine podman needs Podman 5+ (use IMAGE=$PODMAN_IMAGE or newer)" ;;
+        esac
+      fi
+    fi
     "cmd_${COMMAND//-/_}"
     ;;
   "") usage ;;

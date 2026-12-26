@@ -101,9 +101,15 @@ write_files:
         usermod -aG docker "$DESKTOP_USER"
       }
 
-      # Podman from Ubuntu's own package.
+      # Podman from Ubuntu's own package. The launcher needs Podman 5+
+      # (Ubuntu 26.04 ships 5.x; 24.04 ships 4.9).
       install_podman() {
+        local version
         apt-get install -y podman
+        version=$(podman --version | awk '{print $3}')
+        if [ "${version%%.*}" -lt 5 ] 2>/dev/null; then
+          echo "warning: Podman $version is older than 5; scripts/launch.sh --engine podman needs Podman 5+ (use an Ubuntu 26.04 or newer guest)" >&2
+        fi
       }
 
       configure_xrdp

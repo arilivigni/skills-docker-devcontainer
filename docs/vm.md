@@ -139,7 +139,9 @@ documented route to a GUI is to install a desktop plus `xrdp` and connect with a
    | Windows | Remote Desktop Connection (built in; run `mstsc`) or Windows App |
    | Linux | Remmina with its RDP plugin (for example `sudo apt install remmina remmina-plugin-rdp`) |
 
-3. Choose **one** command to create the VM (Ubuntu 24.04, 4 CPUs, 8 GB RAM, 40 GB disk by default):
+3. Choose **one** command to create the VM (Ubuntu 24.04, 4 CPUs, 8 GB RAM, 40 GB disk by default;
+   `--with-podman` uses Ubuntu 26.04 LTS instead, because 24.04 packages Podman 4.9 and the
+   launcher needs Podman 5+):
 
    ```bash
    vm/multipass/up.sh up                  # without a container engine
@@ -239,7 +241,7 @@ requirements, and mutually exclusive in `up.sh`:
 | Flag | What `up.sh` installs in the guest | Verify (inside the guest) |
 | --- | --- | --- |
 | `--with-docker` | Docker Engine from [Docker's official apt repository](https://docs.docker.com/engine/install/ubuntu/) (`docker-ce`, `docker-ce-cli`, `containerd.io`, buildx and compose plugins); adds `ubuntu` to the `docker` group | `docker info` (log in again first so the group applies) |
-| `--with-podman` | Podman from Ubuntu's `podman` package | `podman info` |
+| `--with-podman` | Podman from Ubuntu's `podman` package on an Ubuntu 26.04 LTS guest (Podman 5.x; the launcher needs Podman 5+). Setting `IMAGE=24.04` or older prints a warning, because those releases package Podman 4.x or older | `podman --version` (5 or newer), then `podman info` |
 
 For installing and configuring a container engine on the host, or in a guest you set up by
 hand (for example the [manual path](#path-c-manual-ubuntu-desktop-guest-any-host)), follow the [container engine guide](container-engines.md)
@@ -248,11 +250,14 @@ hand (for example the [manual path](#path-c-manual-ubuntu-desktop-guest-any-host
 
 To run a Skills exercise in the guest, clone this repository there and install a current
 [Node.js LTS release](https://nodejs.org/en/download) for Linux with npm and `npx`. The launcher
-requires Node.js 20 or newer; the default Ubuntu 24.04 `nodejs` package supplies Node.js 18.
+requires Node.js 20 or newer; Ubuntu 24.04's `nodejs` package supplies Node.js 18.
 Run `node --version` and `npx --version` in the terminal you'll use for the launcher.
 Then use [`scripts/launch.sh`](../scripts/launch.sh) with the engine you installed:
 `scripts/launch.sh <skill>` with `--with-docker` (Docker is the default), or
-`scripts/launch.sh <skill> --engine podman` with `--with-podman`. The launcher applies its
+`scripts/launch.sh <skill> --engine podman` with `--with-podman` (check `podman --version`
+reports 5 or newer first; in a manual guest, follow the
+[Podman Linux guidance](container-engines.md#option-b-podman-and-podman-desktop) if your
+distribution packages an older version). The launcher applies its
 engine-specific adapters, port mappings and cleanup either way; see
 [Run an exercise with either engine](container-engines.md#run-an-exercise-with-either-engine).
 Podman is supported by the launcher, but its exercise compatibility is not yet verified (see
