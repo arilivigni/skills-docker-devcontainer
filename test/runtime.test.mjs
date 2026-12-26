@@ -72,13 +72,31 @@ test('Git exclusions cannot be redirected through the file or its parent directo
   assert.equal(fs.existsSync(path.join(path.dirname(file), 'devcontainer.local.json')), false);
 });
 
-test('workspace reuse checks repository identity rather than trusting an arbitrary directory', t => {
+test('workspace reuse checks repository identity rather than trusting an arbitrary directory', async t => {
   const { dir } = workspace(t);
-  assert.equal(fetchWorkspace({ slug: 'not-trusted/fixture' }, dir, false), fs.realpathSync(dir));
-  assert.throws(() => fetchWorkspace({ slug: 'skills/other' }, dir, false), /origin does not match/);
+  assert.equal(await fetchWorkspace({ slug: 'not-trusted/fixture' }, dir, false), fs.realpathSync(dir));
+  await assert.rejects(fetchWorkspace({ slug: 'skills/other' }, dir, false), /origin does not match/);
   fs.renameSync(path.join(dir, '.git'), path.join(dir, 'metadata'));
   fs.symlinkSync('metadata', path.join(dir, '.git'), 'dir');
-  assert.throws(() => fetchWorkspace({ slug: 'not-trusted/fixture' }, dir, false), /standalone clone/);
+  await assert.rejects(fetchWorkspace({ slug: 'not-trusted/fixture' }, dir, false), /standalone clone/);
+});
+
+test('reused workspaces verify refs through GitHub without fetching from the configured origin', async t => {
+  const { dir, git } = workspace(t);
+  git(['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'core.hooksPath=/dev/null',
+    'commit', '--quiet', '--no-gpg-sign', '-m', 'Fixture']);
+  git(['remote', 'set-url', 'origin', 'git@github.com:not-trusted/fixture.git']);
+  git(['config', 'protocol.ssh.allow', 'never']);
+  const repository = { slug: 'not-trusted/fixture', ref: 'topic/ports' };
+  let sha = git(['rev-parse', 'HEAD']);
+  t.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(url, 'https://api.github.com/repos/not-trusted/fixture/commits/topic%2Fports');
+    return Response.json({ sha });
+  });
+  assert.equal(await fetchWorkspace(repository, dir, false), fs.realpathSync(dir));
+  sha = '0'.repeat(40);
+  await assert.rejects(fetchWorkspace(repository, dir, false), /different ref/);
+  assert.equal(fs.existsSync(path.join(dir, '.git/FETCH_HEAD')), false);
 });
 
 test('noninteractive untrusted launch refuses before engine execution or adapter writes', t => {

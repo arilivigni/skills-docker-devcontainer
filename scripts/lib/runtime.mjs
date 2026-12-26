@@ -61,15 +61,21 @@ function gitDirectory(workspace) {
   return dir;
 }
 
+function readWorkspaceGit(workspace, args) {
+  // A running container can edit local Git settings. These reads need neither hooks nor transports.
+  return command('git', ['--no-optional-locks', '-C', workspace, '-c', 'core.hooksPath=/dev/null',
+    '-c', 'core.fsmonitor=false', ...args], { env: { ...process.env, GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1' } });
+}
+
 export function verifyWorkspaceOrigin(workspace, slug) {
   gitDirectory(workspace);
-  const origin = command('git', ['-C', workspace, 'remote', 'get-url', 'origin']);
+  const origin = readWorkspaceGit(workspace, ['remote', 'get-url', 'origin']);
   if (resolveInput(origin).slug.toLowerCase() !== slug.toLowerCase()) {
     throw new Error('Workspace origin does not match the requested repository. Choose a different --dir.');
   }
 }
 
-export function fetchWorkspace(repository, workspace, useGh) {
+export async function fetchWorkspace(repository, workspace, useGh) {
   if (!fs.existsSync(workspace)) {
     fs.mkdirSync(path.dirname(workspace), { recursive: true });
     if (useGh) command('gh', ['repo', 'clone', repository.slug, workspace, '--', '--depth', '1']);
@@ -81,17 +87,16 @@ export function fetchWorkspace(repository, workspace, useGh) {
   } else {
     verifyWorkspaceOrigin(workspace, repository.slug);
     if (repository.ref) {
-      command('git', ['-C', workspace, 'fetch', '--depth', '1', 'origin', repository.ref]);
-      const head = command('git', ['-C', workspace, 'rev-parse', 'HEAD']);
-      const requested = command('git', ['-C', workspace, 'rev-parse', 'FETCH_HEAD']);
-      if (head !== requested) throw new Error('Existing workspace is at a different ref; use a new --dir. No files were changed.');
+      const head = readWorkspaceGit(workspace, ['rev-parse', '--verify', 'HEAD']);
+      const requested = await github(`repos/${repository.slug}/commits/${encodeURIComponent(repository.ref)}`, useGh);
+      if (head !== requested.sha) throw new Error('Existing workspace is at a different ref; use a new --dir. No files were changed.');
     }
   }
   return fs.realpathSync(workspace);
 }
 
 export function localConfig(workspace, configName) {
-  const files = command('git', ['-C', workspace, 'ls-files', '-z']).split('\0');
+  const files = readWorkspaceGit(workspace, ['ls-files', '-z']).split('\0');
   const relative = selectConfig(files, configName);
   if (!relative) return {};
   const absolute = path.join(workspace, relative);
@@ -231,7 +236,7 @@ export function writeAdapters(workspace, configPath, adapted) {
   if (adapted.compose) outputs.push([path.join(path.dirname(configPath), 'compose.local.json'),
     JSON.stringify({ 'x-skills-launcher': true, ...adapted.compose }, null, 2) + '\n']);
   for (const [file] of outputs) {
-    if (command('git', ['-C', workspace, 'ls-files', '--', path.relative(workspace, file)])) {
+    if (readWorkspaceGit(workspace, ['ls-files', '--', path.relative(workspace, file)])) {
       throw new Error(`Refusing to overwrite a tracked file: ${file}`);
     }
     const text = readLauncherFile(workspace, file);

@@ -51,7 +51,7 @@ query strings, percent-encoded refs and non-GitHub hosts are not supported.
 
 | Option | Behavior |
 | --- | --- |
-| `--ref <branch/tag/SHA>` | Fetch the selected ref; conflicts with a different `/tree/<ref>` URL are rejected |
+| `--ref <branch/tag/SHA>` | Select the ref; conflicts with a different `/tree/<ref>` URL are rejected |
 | `--dir <path>` | Override `workspaces/<owner>/<repo>` relative to the current directory |
 | `--engine docker\|podman\|colima` | Select the engine; Docker is the default |
 | `--config-name <name>` | Select `.devcontainer/<name>/devcontainer.json` |
@@ -67,10 +67,11 @@ query strings, percent-encoded refs and non-GitHub hosts are not supported.
 
 Clones are shallow and use authenticated `gh repo clone` when available,
 otherwise HTTPS `git clone`. SSH input is normalized to the same GitHub identity.
-An explicit ref is checked out detached. Existing workspaces are **not reset or
-silently updated**; a different requested ref needs another `--dir`.
-The launcher checks an existing workspace's origin before reusing it. Use a
-standalone clone with its own `.git` directory, not a linked Git worktree.
+New clones check out an explicit ref detached. Existing workspaces are **not
+reset or silently updated**. The launcher checks the origin, then compares
+`HEAD` with the requested ref through the GitHub API instead of fetching via
+the workspace's Git settings. A different commit needs another `--dir`. Use
+a standalone clone with its own `.git` directory, not a linked Git worktree.
 
 Config discovery follows `.devcontainer/devcontainer.json`, then
 `.devcontainer.json`, then `.devcontainer/<name>/devcontainer.json`. Multiple

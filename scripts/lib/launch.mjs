@@ -56,7 +56,7 @@ async function main() {
   if (options.dryRun) source = await remoteConfig(repository, options.configName, useGh);
   else {
     command('git', ['--version']);
-    workspace = fetchWorkspace(repository, workspace, useGh);
+    workspace = await fetchWorkspace(repository, workspace, useGh);
     source = localConfig(workspace, options.configName);
   }
   if (!source.config) { console.log(`${repository.slug}: no devcontainer config; this exercise needs no local environment.`); return; }
