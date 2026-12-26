@@ -58,6 +58,8 @@ for a lightweight Linux guest that can also run Docker or Podman (see
   | Multipass Ubuntu desktop | 4 | 8 GB | 40 GB (Canonical recommends at least 10 GB and 2 GB RAM for `ubuntu-desktop`) |
   | UTM Ubuntu | 4 | 8 GB | 40-64 GB |
 
+    The Tart and Multipass scripts read resource values as positive decimal integers, even with leading zeros.
+
 ## Path A: Tart (macOS guest)
 
 Needs an Apple Silicon Mac. Tart runs macOS (or Linux) VMs with Apple's Virtualization.framework.

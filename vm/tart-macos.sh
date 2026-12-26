@@ -51,9 +51,13 @@ confirm() {
   case "$answer" in y|Y|yes|YES) ;; *) die "aborted" ;; esac
 }
 
-need_number() { # need_number <flag> <value>
+parse_positive_decimal() { # <flag> <value>
+  local value
   case "$2" in ''|*[!0-9]*) die "$1 needs a positive whole number, got '$2'" ;; esac
-  [ "$2" -gt 0 ] || die "$1 needs a positive whole number, got '$2'"
+  # Strip leading zeroes so Bash arithmetic doesn't interpret the value as octal.
+  value=${2#"${2%%[!0]*}"}
+  [ "${value:-0}" -gt 0 ] || die "$1 needs a positive whole number, got '$2'"
+  printf '%s\n' "$value"
 }
 
 check_platform() {
@@ -193,10 +197,10 @@ while [ $# -gt 0 ]; do
       case "$1" in
         --name) VM_NAME=$2 ;;
         --image) IMAGE=$2 ;;
-        --cpus) need_number "$1" "$2"; CPUS=$2 ;;
-        --memory) need_number "$1" "$2"; MEMORY_GB=$2 ;;
-        --disk) need_number "$1" "$2"; DISK_GB=$2 ;;
-        --min-free-gb) need_number "$1" "$2"; MIN_FREE_GB=$2 ;;
+        --cpus) CPUS=$(parse_positive_decimal "$1" "$2") ;;
+        --memory) MEMORY_GB=$(parse_positive_decimal "$1" "$2") ;;
+        --disk) DISK_GB=$(parse_positive_decimal "$1" "$2") ;;
+        --min-free-gb) MIN_FREE_GB=$(parse_positive_decimal "$1" "$2") ;;
       esac
       shift 2 ;;
     -*) die "unknown option: $1 (see -h)" ;;
