@@ -32,17 +32,30 @@ export function withinWorkspace(source, workspace) {
   return true;
 }
 
-function checkMount(mount, workspace) {
-  const fields = typeof mount === 'string'
-    ? Object.fromEntries(mount.split(',').map(field => {
-      const equal = field.indexOf('=');
-      return equal < 0 ? [field, true] : [field.slice(0, equal), field.slice(equal + 1)];
-    })) : mount;
-  if (!fields || typeof fields !== 'object') throw new Error('Invalid mount.');
+function checkedMount(mount, workspace) {
+  const asString = typeof mount === 'string';
+  if (!asString && (!mount || typeof mount !== 'object' || Array.isArray(mount))) throw new Error('Invalid mount.');
+  const entries = asString ? mount.split(',').map(field => {
+    const equal = field.indexOf('=');
+    return equal < 0 ? [field, true] : [field.slice(0, equal), field.slice(equal + 1)];
+  }) : Object.entries(mount);
+  const fields = {};
+  for (const [name, value] of entries) {
+    let key = name.trim().toLowerCase();
+    if (key === 'src') key = 'source';
+    if (key === 'dst' || key === 'destination') key = 'target';
+    // Do not let Docker's CSV parser reinterpret a field after validation.
+    if (!/^[a-z][a-z0-9-]*$/.test(key) || !['string', 'boolean'].includes(typeof value) || /[",\r\n]/.test(value)) {
+      throw new Error('Invalid or ambiguous mount field.');
+    }
+    if (Object.hasOwn(fields, key)) throw new Error(`Duplicate mount field: ${key}.`);
+    fields[key] = key === 'type' && typeof value === 'string' ? value.toLowerCase() : value;
+  }
   // Named volumes can be shared with other containers; do not silently grant access.
-  if (fields.type !== 'bind' || !withinWorkspace(fields.source || fields.src || '', workspace)) {
+  if (fields.type !== 'bind' || typeof fields.source !== 'string' || !withinWorkspace(fields.source, workspace)) {
     throw new Error('Untrusted configs may bind-mount only paths inside their workspace.');
   }
+  return asString ? Object.entries(fields).map(([key, value]) => value === true ? key : `${key}=${value}`).join(',') : fields;
 }
 
 function checkRunArgs(args, workspace) {
@@ -54,11 +67,12 @@ function checkRunArgs(args, workspace) {
     if (flag === '--mount') {
       const value = inline ?? args[++i];
       if (!value) throw new Error('--mount needs a value.');
-      checkMount(value, workspace);
+      const mount = checkedMount(value, workspace);
+      args[i] = inline === undefined ? mount : `--mount=${mount}`;
     } else if (flag === '-v' || flag === '--volume') {
       const value = inline ?? args[++i];
       if (!value) throw new Error(`${flag} needs a value.`);
-      checkMount({ type: 'bind', source: value.split(':')[0] }, workspace);
+      checkedMount({ type: 'bind', source: value.split(':')[0] }, workspace);
     } else if (values.has(flag)) {
       if (!(inline ?? args[++i])) throw new Error(`${flag} needs a value.`);
     } else {
@@ -81,7 +95,9 @@ export function applyPolicy(config, { trusted, workspace, configDir = workspace 
     }
   }
   if (!trusted) {
-    if (JSON.stringify(result).includes('${localEnv:')) throw new Error('Untrusted configs cannot interpolate host environment variables (${localEnv:...}).');
+    if (/\$\{(?:localEnv|env):/.test(JSON.stringify(result))) {
+      throw new Error('Untrusted configs cannot interpolate host environment variables (${localEnv:...} or ${env:...}).');
+    }
     if (result.dockerComposeFile) throw new Error('Untrusted Compose configs are blocked: includes, host mounts and privileges cannot be safely validated by this launcher. Review the owner before adding it to SKILLS_TRUSTED_OWNERS.');
     if (result.build?.options?.length) throw new Error('Untrusted build.options are blocked (they can expose host paths, secrets or networks).');
     const sources = [result.build?.dockerfile, result.build?.context, result.dockerFile, result.context].filter(value => value !== undefined);
@@ -98,8 +114,8 @@ export function applyPolicy(config, { trusted, workspace, configDir = workspace 
     if (result.privileged || result.capAdd?.length || result.securityOpt?.length || privilegedFeatures.length) {
       throw new Error(`Untrusted config requests elevated privileges${privilegedFeatures.length ? ` (${privilegedFeatures.join(', ')})` : ''}.`);
     }
-    for (const mount of result.mounts || []) checkMount(mount, workspace);
-    if (result.workspaceMount) checkMount(result.workspaceMount, workspace);
+    if (result.mounts) result.mounts = result.mounts.map(mount => checkedMount(mount, workspace));
+    if (result.workspaceMount) result.workspaceMount = checkedMount(result.workspaceMount, workspace);
     checkRunArgs(result.runArgs || [], workspace);
   }
   return { config: result, warnings };

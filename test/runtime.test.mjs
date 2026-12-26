@@ -6,6 +6,9 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { localConfig, writeAdapters, fetchWorkspace, inspectMetadata, managedContainers } from '../scripts/lib/runtime.mjs';
+import { parseJSONC } from '../scripts/lib/jsonc.mjs';
+
+const launch = fileURLToPath(new URL('../scripts/launch.sh', import.meta.url));
 
 function workspace(t, configName = '.devcontainer/devcontainer.json') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skills-runtime-'));
@@ -54,7 +57,6 @@ test('workspace reuse checks repository identity rather than trusting an arbitra
 
 test('noninteractive untrusted launch refuses before engine execution or adapter writes', t => {
   const { dir } = workspace(t);
-  const launch = fileURLToPath(new URL('../scripts/launch.sh', import.meta.url));
   const result = spawnSync('/bin/bash', [launch, 'not-trusted/fixture', '--dir', dir, '--no-shell'], {
     encoding: 'utf8', env: { ...process.env, SKILLS_TRUSTED_OWNERS: '' },
   });
@@ -63,6 +65,38 @@ test('noninteractive untrusted launch refuses before engine execution or adapter
   assert.match(result.stdout, /What will run: not-trusted\/fixture/);
   assert.match(result.stderr, /Non-interactive execution refused/);
   assert.equal(fs.existsSync(path.join(dir, '.devcontainer/devcontainer.local.json')), false);
+});
+
+test('reuse regenerates the restricted adapter and keeps allocations separate by Docker context', t => {
+  const { dir, file } = workspace(t);
+  fs.writeFileSync(file, JSON.stringify({ build: { dockerfile: 'Dockerfile' }, forwardPorts: [3000] }));
+  const stub = (name, script) => fs.writeFileSync(path.join(dir, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  stub('gh', 'exit 1');
+  stub('docker', `case "$1" in
+    context) echo "$TEST_CONTEXT" ;;
+    ps) echo "$TEST_CONTAINER" ;;
+    info) exit 0 ;;
+    *) exit 1 ;;
+  esac`);
+  stub('npx', `if [ "$3" = read-configuration ]; then echo '{"mergedConfiguration":{}}'; fi`);
+  const run = (context, existing = '') => {
+    const result = spawnSync('/bin/bash', [launch, 'not-trusted/fixture', '--dir', dir, '--trust', '--no-shell'], {
+      encoding: 'utf8', env: { PATH: `${dir}${path.delimiter}${process.env.PATH}`, TEST_CONTEXT: context, TEST_CONTAINER: existing },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return parseJSONC(fs.readFileSync(path.join(path.dirname(file), 'devcontainer.local.json'), 'utf8'));
+  };
+  const stateFiles = () => fs.readdirSync(path.join(dir, '.git')).filter(name => name.startsWith('skills-launcher-'));
+  const first = run('desktop|unix:///desktop.sock');
+  const stateFile = path.join(dir, '.git', stateFiles()[0]);
+  const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  assert.equal(state.adapted, undefined);
+  assert.equal(state.cachedHosts.length, 1);
+  state.adapted = { config: { initializeCommand: 'not allowed' }, warnings: [] };
+  fs.writeFileSync(stateFile, JSON.stringify(state));
+  run('other|unix:///other.sock');
+  assert.equal(stateFiles().length, 2);
+  assert.deepEqual(run('desktop|unix:///desktop.sock', 'existing'), first);
 });
 
 test('restricted metadata checks reject image-label privileges before running the CLI', t => {

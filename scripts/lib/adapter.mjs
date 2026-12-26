@@ -1,7 +1,11 @@
 import net from 'node:net';
 
+function validPort(port) {
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
+}
+
 function portNumber(value) {
-  if (!/^\d+$/.test(String(value)) || +value < 1 || +value > 65535) throw new Error(`Invalid port: ${JSON.stringify(value)}`);
+  if (!/^\d+$/.test(String(value)) || !validPort(+value)) throw new Error(`Invalid port: ${JSON.stringify(value)}`);
   return +value;
 }
 
@@ -52,6 +56,7 @@ function explicitPublications(args = []) {
     else if (args[i].startsWith('--publish=')) value = args[i].slice(10);
     else if (args[i].startsWith('-p') && !args[i].startsWith('--')) value = args[i].slice(2);
     if (value !== undefined) {
+      if (/\/udp$/i.test(value)) continue;
       const match = /^(?:(?:127\.0\.0\.1|0\.0\.0\.0):)?(\d+):(\d+)(?:\/tcp)?$/.exec(value);
       if (!match) throw new Error(`Cannot reconcile runArgs publication ${JSON.stringify(value)} with forwardPorts/appPort. Use explicit TCP host:container ports.`);
       publications.push({ host: portNumber(match[1]), container: portNumber(match[2]) });
@@ -74,12 +79,15 @@ export async function availablePort(port) {
   });
 }
 
-export async function adaptConfig(config, { repository, user, allocate = availablePort, reuse = false, composePorts = [] }) {
+export async function adaptConfig(config, { repository, user, allocate = availablePort, cachedHosts, composePorts = [] }) {
   const local = structuredClone(config);
   const warnings = [];
   const ports = requestedPorts(config);
   const existing = config.dockerComposeFile ? composePorts : explicitPublications(config.runArgs);
-  for (const port of ports) {
+  const reserved = new Set(existing.map(item => item.host));
+  const allocated = new Set();
+  if (cachedHosts && cachedHosts.length !== ports.length) throw new Error('Cached port count changed. Use --rebuild.');
+  for (const [index, port] of ports.entries()) {
     const publication = existing.find(item => item.container === port.container && item.service === port.service);
     if (publication) {
       if (port.required && port.host !== publication.host) throw new Error(`Required local port ${port.host} conflicts with runArgs publication ${publication.host}.`);
@@ -87,17 +95,21 @@ export async function adaptConfig(config, { repository, user, allocate = availab
       port.required = true;
       port.explicit = true;
     }
-  }
-  const allocated = new Set();
-  for (const port of ports) {
-    const available = !allocated.has(port.host) && (reuse || await allocate(port.host));
-    if (!available) {
+    const conflicts = host => allocated.has(host) || (!port.explicit && reserved.has(host));
+    const preferred = port.host;
+    if (cachedHosts) {
+      const host = cachedHosts[index];
+      if (!validPort(host) || conflicts(host) || (port.required && host !== preferred)) {
+        throw new Error(`Invalid cached allocation for port ${port.container}. Use --rebuild.`);
+      }
+      port.host = host;
+    } else if (conflicts(port.host) || !(await allocate(port.host))) {
       if (port.required) throw new Error(`Required local port ${port.host} is unavailable (requireLocalPort/appPort). Stop its owner or choose an explicit local override.`);
       let attempts = 0;
-      do { port.host = await allocate(0); } while (port.host && allocated.has(port.host) && ++attempts < 20);
-      if (!port.host || allocated.has(port.host)) throw new Error('No available distinct local port.');
-      warnings.push(`Port ${port.container} will use local port ${port.host}.`);
+      do { port.host = await allocate(0); } while (port.host && conflicts(port.host) && ++attempts < 20);
+      if (!port.host || conflicts(port.host)) throw new Error('No available distinct local port.');
     }
+    if (port.host !== preferred) warnings.push(`Port ${port.container} will use local port ${port.host}.`);
     allocated.add(port.host);
   }
   const environment = { ...local.containerEnv, GITHUB_REPOSITORY: repository.slug,

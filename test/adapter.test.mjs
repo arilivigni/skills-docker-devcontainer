@@ -84,6 +84,37 @@ test('explicit publications are not duplicated and cannot undermine requireLocal
     portsAttributes: { 3000: { requireLocalPort: true } } }, context), /conflicts with runArgs/);
 });
 
+test('UDP publications pass through without claiming TCP ports', async () => {
+  const runArgs = ['-p', '8125:8125/udp', '--publish=127.0.0.1:9000:8126/udp'];
+  assert.deepEqual((await adaptConfig({ runArgs }, context)).config.runArgs, runArgs);
+  const result = await adaptConfig({ runArgs, forwardPorts: [8125] }, context);
+  assert.deepEqual(result.config.runArgs, [...runArgs, '-p', '127.0.0.1:8125:8125']);
+});
+
+test('existing publications take priority over preferred and fallback host ports', async () => {
+  const runArgs = ['-p', '127.0.0.1:3000:8080', '--publish=49152:9000'];
+  let next = 49152;
+  const result = await adaptConfig({ runArgs, forwardPorts: [3000, 8080] },
+    { ...context, allocate: async port => port || next++ });
+  assert.deepEqual(result.config.runArgs, [...runArgs, '-p', '127.0.0.1:49153:3000']);
+  assert.deepEqual(result.ports.map(port => port.host), [49153, 3000]);
+  await assert.rejects(adaptConfig({ runArgs, appPort: 3000 }, context), /Required local port 3000/);
+
+  const { compose } = await adaptConfig(fixture('compose.json'), { ...context,
+    composePorts: [{ service: 'other', container: 9000, host: 3000 }] });
+  assert.equal(compose.services.app.ports[0].published, '49152');
+});
+
+test('cached hosts must be valid, distinct and compatible with current publications', async () => {
+  const config = { forwardPorts: [3000, 8080], runArgs: ['-p', '3100:8080'] };
+  const reuse = cachedHosts => adaptConfig(config, { ...context, cachedHosts,
+    allocate: () => assert.fail('existing ports must not be probed') });
+  assert.deepEqual((await reuse([49152, 3100])).config.runArgs, ['-p', '3100:8080', '-p', '127.0.0.1:49152:3000']);
+  for (const hosts of [[], [0, 3100], [65536, 3100], ['3000', 3100], [3100, 3100], [3000, 8080]]) {
+    await assert.rejects(reuse(hosts), /--rebuild/);
+  }
+});
+
 test('port availability checks a real loopback socket', async t => {
   const server = net.createServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

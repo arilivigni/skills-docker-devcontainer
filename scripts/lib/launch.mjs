@@ -94,26 +94,30 @@ async function main() {
   command('npx', ['--version']);
   const engine = engineSettings(options.engine);
   engine.env.COMPOSE_PROJECT_NAME = composeProject(workspace);
+  const stateFile = statePath(workspace, engine);
   const existing = managedContainers(engine, workspace, repository.slug);
   if (existing.length && options.rebuild) {
     // Free our own published ports before availability checks. Never touch other containers.
     command(engine.dockerPath, ['rm', '-f', ...existing], engine);
   }
   const user = useGh ? command('gh', ['api', 'user', '--jq', '.login']) : undefined;
-  const identity = `${engine.dockerPath}|${engine.env.DOCKER_HOST || engine.env.DOCKER_CONTEXT || 'default'}`;
-  const fingerprint = createHash('sha256').update(JSON.stringify({ config: checked.config, source: source.relative, repository, user,
+  const composePorts = composePublications(checked.config, path.dirname(source.absolute), workspace, engine);
+  const fingerprint = createHash('sha256').update(JSON.stringify({ config: checked.config, source: source.relative, repository, user, composePorts,
     trusted: policy.trusted, forwardToken: policy.forwardToken })).digest('hex');
-  const stateFile = statePath(workspace, identity);
-  let adapted;
+  let cachedHosts;
   if (existing.length && !options.rebuild) {
     const previous = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : undefined;
-    if (previous?.fingerprint !== fingerprint) throw new Error('Configuration or trust policy changed for an existing container. Use --rebuild to apply it.');
-    adapted = previous.adapted;
-  } else adapted = await adaptConfig(checked.config, { repository, user,
-    composePorts: composePublications(checked.config, path.dirname(source.absolute), workspace, engine) });
+    if (previous?.fingerprint !== fingerprint || !Array.isArray(previous.cachedHosts)) {
+      throw new Error('Configuration, trust policy or cached ports changed for an existing container. Use --rebuild to apply it.');
+    }
+    cachedHosts = previous.cachedHosts;
+  }
+  // The container can write workspace state. Never load executable configuration from it.
+  const adapted = await adaptConfig(checked.config, { repository, user, composePorts, cachedHosts });
   for (const warning of adapted.warnings) console.warn(`WARNING: ${warning}`);
   const local = writeAdapters(workspace, source.absolute, adapted);
-  fs.writeFileSync(stateFile, JSON.stringify({ fingerprint, adapted }, null, 2) + '\n', { mode: 0o600 });
+  const state = { fingerprint, cachedHosts: adapted.ports.map(port => port.host) };
+  fs.writeFileSync(stateFile, JSON.stringify(state, null, 2) + '\n', { mode: 0o600 });
   let token;
   if (policy.forwardToken) token = process.env.GH_TOKEN || (useGh ? command('gh', ['auth', 'token']) : undefined);
   if (policy.forwardToken && !token) console.warn('WARNING: no GH_TOKEN/gh credential available; token will not be forwarded.');

@@ -36,11 +36,33 @@ test('untrusted privileged options, opaque Compose, host interpolation and featu
   for (const config of [{ privileged: true }, { capAdd: ['SYS_ADMIN'] }, { securityOpt: ['unconfined'] },
     { features: { 'ghcr.io/devcontainers/features/docker-in-docker:2': {} } },
     { dockerComposeFile: 'compose.yml' }, { containerEnv: { PASSWORD: '${localEnv:PASSWORD}' } },
+    { containerEnv: { EXAMPLE: '${env:EXAMPLE}' } }, { remoteEnv: { VALUE: '${env:VALUE:default}' } },
     { workspaceMount: 'type=bind,source=/home,target=/home' },
     { mounts: ['type=volume,source=private-data,target=/data'] }]) {
     assert.throws(() => applyPolicy(config, context));
     assert.doesNotThrow(() => applyPolicy(config, { ...context, trusted: true }));
   }
+});
+
+test('restricted mounts use a single canonical source across aliases and casing', () => {
+  const mount = 'Type=Bind,SRC=${localWorkspaceFolder},dst=/work,readonly';
+  const canonical = 'type=bind,source=${localWorkspaceFolder},target=/work,readonly';
+  const original = { workspaceMount: mount, mounts: [{ type: 'bind', src: context.workspace, destination: '/src' }],
+    runArgs: ['--mount', mount, `--mount=${mount}`] };
+  const { config } = applyPolicy(original, context);
+  assert.equal(config.workspaceMount, canonical);
+  assert.deepEqual(config.mounts, [{ type: 'bind', source: context.workspace, target: '/src' }]);
+  assert.deepEqual(config.runArgs, ['--mount', canonical, `--mount=${canonical}`]);
+  assert.equal(original.runArgs[1], mount);
+
+  const base = 'type=bind,source=${localWorkspaceFolder},target=/work';
+  for (const input of [
+    { runArgs: ['--mount', `${base},src=/outside`] },
+    { runArgs: [`--mount=${base},SOURCE=/outside`] },
+    { workspaceMount: `${base},source=/outside` },
+    { mounts: [`${base},"src=/outside"`] },
+    { mounts: [{ type: 'bind', SRC: '/outside', source: context.workspace, target: '/src' }] },
+  ]) assert.throws(() => applyPolicy(input, context), /mount/i);
 });
 
 test('workspace mounts are allowed but lexical and symlink escapes are rejected', t => {

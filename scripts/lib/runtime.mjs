@@ -122,8 +122,11 @@ export function composeProject(workspace) {
   return `skills-${createHash('sha256').update(workspace).digest('hex').slice(0, 16)}`;
 }
 
-export function statePath(workspace, identity) {
-  const id = createHash('sha256').update(identity).digest('hex').slice(0, 16);
+export function statePath(workspace, engine) {
+  const target = engine.dockerPath === 'docker'
+    ? command('docker', ['context', 'inspect', '--format', '{{.Name}}|{{.Endpoints.docker.Host}}'], engine)
+    : engine.env.DOCKER_HOST || engine.env.DOCKER_CONTEXT || 'default';
+  const id = createHash('sha256').update(`${engine.dockerPath}|${target}`).digest('hex').slice(0, 16);
   return path.join(command('git', ['-C', workspace, 'rev-parse', '--absolute-git-dir']), `skills-launcher-${id}.json`);
 }
 

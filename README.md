@@ -98,10 +98,11 @@ fails closed. Even with `--trust`:
 
 - `initializeCommand` is removed from the local adapter. For trusted owners it
   remains enabled, with a warning that it executes **on the host**.
-- External bind mounts (including symlink escapes), named-volume access,
-  elevated privileges, unsafe/unrecognized run arguments, host-environment
-  interpolation and external build contexts are blocked. Known privileged
-  Features, such as Docker-in-Docker, are flagged and rejected.
+- External bind mounts (including symlink escapes), duplicate mount fields,
+  named-volume access, elevated privileges, unsafe/unrecognized run arguments,
+  host-environment interpolation (`${localEnv:...}` and `${env:...}`) and
+  external build contexts are blocked. Known privileged Features, such as
+  Docker-in-Docker, are flagged and rejected.
 - Untrusted Compose configs and arbitrary `build.options` are refused because
   their host access cannot be safely established by the static checks.
 - Before restricted startup, image labels and resolved Feature metadata are
@@ -138,8 +139,10 @@ synthetic Compose run verified relative Compose paths too.
 The adapter publishes numeric `forwardPorts` and `appPort` using loopback-bound
 TCP ports. Required local ports and explicit `appPort` mappings fail clearly if
 unavailable; optional ports can use another free host port, which is printed.
-Existing explicit publications are retained, not duplicated. A `host:port`
-entry in **forwardPorts** means a service hostname, not a host-port mapping:
+Existing TCP publications reserve their host ports and are not duplicated.
+UDP publications pass through unchanged and can share a port number with TCP.
+A `host:port` entry in **forwardPorts** means a service hostname, not a
+host-port mapping:
 `localhost:3000` works directly; `db:5432` requires a Compose service named `db`.
 In **appPort**, `8080:80` means host port 8080 to container port 80.
 
@@ -147,6 +150,11 @@ Compose uses an additional adjacent, excluded `compose.local.json` to set
 service environment and publications, because Compose ignores `runArgs` and
 `containerEnv`. Upstream Compose mounts and explicit publications remain in
 effect, including any non-loopback bindings.
+
+On reuse, the launcher regenerates the adapter from the policy-checked config.
+It caches only a configuration fingerprint and host port numbers in the clone's
+Git directory, separately for each Docker context and endpoint. Use `--rebuild`
+if an existing container's cache is missing, outdated or incompatible.
 
 Container environment parity adds `GITHUB_REPOSITORY`, `GITHUB_SERVER_URL`,
 `RepositoryName`, and `GITHUB_USER` when authenticated `gh` supplies it.
