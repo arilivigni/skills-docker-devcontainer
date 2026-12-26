@@ -408,15 +408,20 @@ test('the shell bootstrap finds host Node outside explicit and default exercise 
   assert.equal(sibling.status, 0, sibling.stderr);
 });
 
-test('both entry points clear inherited Node preloads and module lookup paths before startup', t => {
+test('both entry points skip inherited shell startup files and clear shell and Node preloads for host tools', t => {
   const { dir, env, stub } = restrictedLauncher(t);
+  env.BASH_ENV = path.join(dir, 'startup.sh');
+  env.ENV = env.BASH_ENV;
+  fs.writeFileSync(env.BASH_ENV, 'exit 42\n');
   env.NODE_OPTIONS = '--require ./missing-preload.cjs';
   env.NODE_PATH = dir;
-  stub('gh', '[ -z "$NODE_PATH" ] || exit 2; echo "[]"');
-  stub('docker', '[ -z "$NODE_PATH" ] || exit 2');
-  for (const args of [[launch, 'not-trusted/fixture', '--dir', '.', '--down'], [discover, '--json']]) {
-    const result = spawnSync('/bin/bash', args, { cwd: dir, env, encoding: 'utf8' });
-    assert.equal(result.status, 0, result.stderr);
+  const check = '[ -z "$BASH_ENV$ENV$NODE_OPTIONS$NODE_PATH" ] || exit 2';
+  stub('gh', `${check}; echo "[]"`);
+  stub('docker', check);
+  for (const [script, ...args] of [[launch, '--help'], [discover, '--help'],
+    [launch, 'not-trusted/fixture', '--dir', '.', '--down'], [discover, '--json']]) {
+    const result = spawnSync(script, args, { cwd: dir, env, encoding: 'utf8' });
+    assert.equal(result.status, 0, `${script}: ${result.stderr}`);
   }
 });
 
