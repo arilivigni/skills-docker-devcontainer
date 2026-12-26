@@ -84,5 +84,7 @@ run_host_node() {
     echo "Missing Node.js (20+) outside the exercise workspace. Install https://nodejs.org/ and retry." >&2
     return 1
   fi
+  # Node resolves preloads before the launcher's JavaScript can check consent.
+  unset NODE_OPTIONS NODE_PATH
   exec node "$@"
 }

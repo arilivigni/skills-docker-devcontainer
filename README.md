@@ -151,9 +151,10 @@ fails closed. Even with `--trust`:
 Install host tools outside the exercise clone. Before running Node or other
 host commands, both scripts exclude the destination (including symlinked
 owners and repositories under the default `workspaces` directory), enclosing
-checkouts, recorded workspaces, relative entries and
-`node_modules/.bin` from `PATH`. This also applies to
-`--dry-run`. Use a normalized `--dir` path: `../new-clone` works, but
+checkouts, recorded workspaces, relative entries and `node_modules/.bin`
+from `PATH`. Both scripts also clear `NODE_OPTIONS` and `NODE_PATH` so Node
+cannot preload code from the exercise before consent. These protections apply
+to `--dry-run` too. Use a normalized `--dir` path: `../new-clone` works, but
 `missing/../clone` is refused if `missing` doesn't exist.
 
 Even with `--dir .`, `npx` runs outside the clone so it doesn't use the

@@ -396,6 +396,18 @@ test('the shell bootstrap finds host Node outside explicit and default exercise 
   assert.equal(sibling.status, 0, sibling.stderr);
 });
 
+test('both entry points clear inherited Node preloads and module lookup paths before startup', t => {
+  const { dir, env, stub } = restrictedLauncher(t);
+  env.NODE_OPTIONS = '--require ./missing-preload.cjs';
+  env.NODE_PATH = dir;
+  stub('gh', '[ -z "$NODE_PATH" ] || exit 2; echo "[]"');
+  stub('docker', '[ -z "$NODE_PATH" ] || exit 2');
+  for (const args of [[launch, 'not-trusted/fixture', '--dir', '.', '--down'], [discover, '--json']]) {
+    const result = spawnSync('/bin/bash', args, { cwd: dir, env, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+  }
+});
+
 test('both entry points exclude canonical default workspace aliases before running Node', t => {
   const { dir, env, stub } = restrictedLauncher(t);
   const tree = path.join(env.HOME, 'workspaces');
@@ -540,9 +552,10 @@ test('restricted launches refuse shared, redirected or workspace-mounted state s
 });
 
 test('restricted launches direct users without POSIX ownership support to WSL before writing state', t => {
-  const { env, run } = restrictedLauncher(t);
-  env.NODE_OPTIONS = '--import=data:text/javascript,delete%20process.getuid';
-  const result = run('desktop');
+  const { env, dir } = restrictedLauncher(t);
+  const entry = fileURLToPath(new URL('../scripts/lib/launch.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, ['--import=data:text/javascript,delete%20process.getuid',
+    entry, 'not-trusted/fixture', '--dir', dir, '--trust', '--no-shell'], { env, encoding: 'utf8' });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /WSL.*Linux-installed Node\.js/);
   assert.equal(fs.existsSync(path.join(env.HOME, '.skills-docker-devcontainer')), false);
