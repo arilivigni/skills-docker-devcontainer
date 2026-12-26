@@ -65,6 +65,25 @@ test('restricted mounts use a single canonical source across aliases and casing'
   ]) assert.throws(() => applyPolicy(input, context), /mount/i);
 });
 
+test('restricted volumes check the destination and all options in split and inline arguments', () => {
+  const bind = '${localWorkspaceFolder}:/data';
+  for (const flag of ['-v', '--volume']) {
+    const forms = value => [[flag, value], [`${flag}=${value}`]];
+    for (const value of [bind, `${bind}:ro`, `${bind}:rw,cached`, `${context.workspace}:/work:delegated`,
+      '${localWorkspaceFolder}:/work/${localWorkspaceFolderBasename}:consistent,ro']) {
+      for (const runArgs of forms(value)) assert.deepEqual(applyPolicy({ runArgs }, context).config.runArgs, runArgs);
+    }
+    for (const value of ['${localWorkspaceFolder}', `${bind}:O`, `${bind}:O,upperdir=other,workdir=work`,
+      `${bind}:ro,unknown`, `${bind}:ro,rw`, `${bind}:ro:extra`, `${bind}/\${containerWorkspaceFolder}`]) {
+      for (const runArgs of forms(value)) {
+        assert.throws(() => applyPolicy({ runArgs }, context), /volume/i);
+        assert.deepEqual(applyPolicy({ runArgs }, { ...context, trusted: true }).config.runArgs, runArgs);
+      }
+    }
+  }
+  assert.throws(() => applyPolicy({ runArgs: ['-v', bind] }, { ...context, workspace: '/work:space' }), /volume/i);
+});
+
 test('restricted bind sources must be the workspace root, not a replaceable descendant', t => {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'skills-policy-'));
   t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));

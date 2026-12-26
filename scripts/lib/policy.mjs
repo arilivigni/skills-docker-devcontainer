@@ -59,6 +59,24 @@ function checkedMount(mount, workspace) {
   return asString ? Object.entries(fields).map(([key, value]) => value === true ? key : `${key}=${value}`).join(',') : fields;
 }
 
+function checkVolume(value, workspace) {
+  const [source, target, mode, ...extra] = value.split(':');
+  checkedMount({ type: 'bind', source }, workspace);
+  // Substitution must not introduce a new source, destination or option field.
+  const destination = target?.replaceAll('${localWorkspaceFolder}', () => workspace)
+    .replaceAll('${localWorkspaceFolderBasename}', () => path.basename(workspace));
+  if (workspace.includes(':') || extra.length || !destination?.startsWith('/') || /[:\0\r\n]|\$\{/.test(destination)) {
+    throw new Error('Restricted volume mounts require a workspace source and an unambiguous absolute container path.');
+  }
+  // Podman overlay options can name additional host directories outside the bind source.
+  const options = mode?.split(',') ?? [];
+  const access = options.filter(option => option === 'ro' || option === 'rw');
+  const consistency = options.filter(option => ['consistent', 'cached', 'delegated'].includes(option));
+  if (access.length > 1 || consistency.length > 1 || access.length + consistency.length !== options.length) {
+    throw new Error('Restricted volume options allow only ro or rw and one of consistent, cached or delegated.');
+  }
+}
+
 function checkRunArgs(args, workspace) {
   if (!Array.isArray(args) || args.some(arg => typeof arg !== 'string')) throw new Error('runArgs must be a string array.');
   const values = new Set(['-p', '--publish', '--name', '--hostname', '--shm-size', '--memory', '--cpus']);
@@ -73,7 +91,7 @@ function checkRunArgs(args, workspace) {
     } else if (flag === '-v' || flag === '--volume') {
       const value = inline ?? args[++i];
       if (!value) throw new Error(`${flag} needs a value.`);
-      checkedMount({ type: 'bind', source: value.split(':')[0] }, workspace);
+      checkVolume(value, workspace);
     } else if (values.has(flag)) {
       if (!(inline ?? args[++i])) throw new Error(`${flag} needs a value.`);
     } else {

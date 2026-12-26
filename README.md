@@ -120,6 +120,9 @@ fails closed. Even with `--trust`:
   its exact absolute path). Use subdirectories through that root mount. A
   running container could replace a separate subdirectory source with a
   symlink before another engine mounts it.
+- `-v` and `--volume` require an absolute container path. Optional modes are
+  `ro` or `rw` and, for Docker, `consistent`, `cached` or `delegated`. Podman
+  overlay options are blocked because they can name other host directories.
 - Dockerfile builds must use the workspace root as their context. For example,
   use `"context": ".."` from `.devcontainer/devcontainer.json` or
   `"context": "${localWorkspaceFolder}"`. Without an explicit context, the
