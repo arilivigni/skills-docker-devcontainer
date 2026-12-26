@@ -51,9 +51,10 @@ function checkedMount(mount, workspace) {
     if (Object.hasOwn(fields, key)) throw new Error(`Duplicate mount field: ${key}.`);
     fields[key] = key === 'type' && typeof value === 'string' ? value.toLowerCase() : value;
   }
-  // Named volumes can be shared with other containers; do not silently grant access.
-  if (fields.type !== 'bind' || typeof fields.source !== 'string' || !withinWorkspace(fields.source, workspace)) {
-    throw new Error('Untrusted configs may bind-mount only paths inside their workspace.');
+  // A container on another engine can replace any descendant between validation and mounting.
+  if (fields.type !== 'bind' || typeof fields.source !== 'string' ||
+      (fields.source !== workspace && fields.source !== '${localWorkspaceFolder}')) {
+    throw new Error('Untrusted configs may bind-mount only the workspace root, not subdirectories or external paths.');
   }
   return asString ? Object.entries(fields).map(([key, value]) => value === true ? key : `${key}=${value}`).join(',') : fields;
 }

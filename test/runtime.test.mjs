@@ -227,6 +227,7 @@ if (!action) process.exit(0);
 const option = name => process.argv[process.argv.indexOf(name) + 1];
 const original = option('--config');
 const override = option('--override-config');
+require('node:assert/strict').ok(process.argv.includes('--mount-workspace-git-root=false'));
 if (action === 'read-configuration') {
   fs.writeFileSync(path.join(path.dirname(original), 'devcontainer.local.json'), '{"name":"changed"}');
   console.log('{"mergedConfiguration":{}}');

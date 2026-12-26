@@ -31,7 +31,7 @@ Bare names use owner "skills"; HTTPS /tree/<ref> and SSH clone URLs work.
 
 SKILLS_TRUSTED_OWNERS=skills,arilivigni replaces the default owner allowlist.
 Review code before trusting it. --trust alone never enables host initialization,
-privileges, external bind mounts, or automatic token forwarding.
+privileges, bind mounts other than the workspace root, or automatic token forwarding.
 Setup and engine differences: docs/container-engines.md`;
 
 async function main() {
@@ -130,7 +130,10 @@ async function main() {
     const common = ['--workspace-folder', workspace, '--config', source.absolute, '--override-config', override,
       '--docker-path', engine.dockerPath, '--id-label', `skills.launcher.workspace=${workspace}`,
       '--id-label', `skills.launcher.repository=${repository.slug.toLowerCase()}`];
-    if (!policy.trusted) inspectMetadata(adapted.config, common, engine, context, repository, policy);
+    if (!policy.trusted) {
+      common.push('--mount-workspace-git-root=false');
+      inspectMetadata(adapted.config, common, engine, context, repository, policy);
+    }
     if (token) common.push('--remote-env', `GH_TOKEN=${token}`);
     console.log(`Local publications: ${JSON.stringify(adapted.ports)}`);
     if (existing.length && !options.rebuild) console.warn('WARNING: reusing an existing container; use --rebuild to apply image, environment or port changes.');

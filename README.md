@@ -102,9 +102,13 @@ fails closed. Even with `--trust`:
 
 - `initializeCommand` is removed from the local adapter. For trusted owners it
   remains enabled, with a warning that it executes **on the host**.
-- External bind mounts (including symlink escapes), duplicate mount fields,
-  named-volume access, elevated privileges, unsafe/unrecognized run arguments,
-  host-environment interpolation (`${localEnv:...}` and `${env:...}`) and
+- Bind mounts may use only the workspace root (`${localWorkspaceFolder}` or
+  its exact absolute path). Use subdirectories through that root mount. A
+  running container could replace a separate subdirectory source with a
+  symlink before another engine mounts it.
+- Duplicate mount fields, named-volume access, elevated privileges,
+  unsafe/unrecognized run arguments, host-environment interpolation
+  (`${localEnv:...}` and `${env:...}`) and
   external build contexts are blocked. Known privileged Features, such as
   Docker-in-Docker, are flagged and rejected.
 - Untrusted Compose configs and arbitrary `build.options` are refused because

@@ -65,16 +65,26 @@ test('restricted mounts use a single canonical source across aliases and casing'
   ]) assert.throws(() => applyPolicy(input, context), /mount/i);
 });
 
-test('workspace mounts are allowed but lexical and symlink escapes are rejected', t => {
+test('restricted bind sources must be the workspace root, not a replaceable descendant', t => {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'skills-policy-'));
   t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(workspace, 'src'));
   fs.symlinkSync(os.tmpdir(), path.join(workspace, 'escape'));
-  const safe = { mounts: ['type=bind,source=${localWorkspaceFolder}/src,target=/src'],
-    runArgs: ['--init', '--publish=127.0.0.1:3000:3000', '--mount', 'type=bind,source=${localWorkspaceFolder},target=/workspace'] };
-  assert.doesNotThrow(() => applyPolicy(safe, { trusted: false, workspace }));
-  for (const source of [`${workspace}/../secret`, `${workspace}/escape/missing`, '${localWorkspaceFolder}/../secret']) {
-    assert.throws(() => applyPolicy({ mounts: [{ type: 'bind', source, target: '/data' }] }, { trusted: false, workspace }));
+  const options = { trusted: false, workspace };
+  assert.doesNotThrow(() => applyPolicy({ mounts: ['type=bind,source=${localWorkspaceFolder},target=/src'],
+    runArgs: ['--init', '--publish=127.0.0.1:3000:3000', '--mount', 'type=bind,source=${localWorkspaceFolder},target=/workspace',
+      '-v', `${workspace}:/copy:ro`] }, options));
+  for (const source of [`${workspace}/src`, '${localWorkspaceFolder}/src', `${workspace}/src/..`, `${workspace}/missing`,
+    `${workspace}/../secret`, `${workspace}/escape/missing`, '${localWorkspaceFolder}/../secret']) {
+    const bind = `type=bind,src=${source},target=/src`;
+    for (const config of [{ mounts: [{ type: 'bind', source, target: '/src' }] }, { workspaceMount: bind },
+      { runArgs: ['--mount', bind] }, { runArgs: [`--mount=${bind}`] },
+      { runArgs: ['-v', `${source}:/src:ro`] }, { runArgs: [`--volume=${source}:/src`] }]) {
+      assert.throws(() => applyPolicy(config, options), /workspace root/);
+      assert.doesNotThrow(() => applyPolicy(config, { ...options, trusted: true }));
+    }
   }
+  assert.throws(() => applyPolicy({ build: { context: 'escape/missing' } }, options), /inside the workspace/);
 });
 
 test('summary includes every execution surface and escapes control characters', () => {
