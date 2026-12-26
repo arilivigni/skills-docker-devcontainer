@@ -21,10 +21,11 @@ npx --version
 bash --version
 ```
 
-On Windows, the project's `.sh` scripts need Bash, not PowerShell. Use Git Bash
-with your Windows-installed tools, or a configured WSL environment. Tools and
-engine connections available in Windows are not automatically available inside
-every WSL distribution; repeat the checks inside the shell you actually use.
+On Windows, run these scripts in **WSL** with Linux-installed Git, Node.js,
+`npx` and Bash. Restricted launches require POSIX file ownership and a private
+state directory under your Linux home directory. Git Bash with native Windows
+Node.js cannot provide these checks, even with `--trust`. Verify the tools
+and engine connection inside the WSL distribution you will use.
 
 Allow room for image downloads and builds. Images such as
 `mcr.microsoft.com/devcontainers/universal:2` need substantially more resources
@@ -126,8 +127,8 @@ Installers for all platforms are available from
 2. Enable the chosen machine provider, WSL 2 or Hyper-V, following that guide.
    Enabling Windows features can need administrator approval and a restart.
 3. Create and start the Podman machine, then open a new terminal and check
-   `podman --version`. If you use WSL for the project scripts, configure and
-   verify Podman access inside that distribution separately.
+   `podman --version`. Configure and verify Podman access separately inside
+   the WSL distribution where you run the launcher.
 
 ### Install on Linux
 

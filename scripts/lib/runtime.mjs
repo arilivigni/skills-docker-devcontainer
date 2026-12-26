@@ -163,7 +163,7 @@ function privateStateDirectory(workspace) {
   }
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stat = fs.lstatSync(dir);
-  if (!stat.isDirectory() || stat.uid !== process.getuid?.() || (stat.mode & 0o777) !== 0o700) {
+  if (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o777) !== 0o700) {
     throw new Error(`Restricted launches require a private state directory owned by the current user (mode 0700): ${dir}`);
   }
   return dir;
@@ -264,6 +264,7 @@ export function inspectMetadata(config, common, engine, context, repository, pol
   if (!inspection.mergedConfiguration) throw new Error('CLI did not return merged metadata; restricted execution refused.');
   if (inspection.configuration) check(inspection.configuration);
   for (const set of inspection.featuresConfiguration?.featureSets || []) {
+    if (set.sourceInformation?.type === 'file-path') throw new Error('Restricted launches cannot use local Feature dependencies.');
     for (const feature of set.features || []) check(feature);
   }
   const merged = check(inspection.mergedConfiguration);

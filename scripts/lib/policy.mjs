@@ -116,8 +116,8 @@ export function applyPolicy(config, { trusted, workspace, configDir = workspace,
       build.context = workspace;
     }
     for (const feature of Object.keys(result.features || {})) {
-      if ((feature.startsWith('.') || feature.startsWith('/')) && !withinWorkspace(path.resolve(configDir, feature), workspace)) {
-        throw new Error('Local Features must remain inside the workspace.');
+      if (feature.startsWith('.') || feature.startsWith('/') || feature.startsWith('${localWorkspaceFolder}')) {
+        throw new Error('Local Features can change after inspection. Untrusted owners must use published Features.');
       }
     }
     if (result.privileged || result.capAdd?.length || result.securityOpt?.length || privilegedFeatures.length) {

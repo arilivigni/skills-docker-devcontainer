@@ -11,6 +11,8 @@ Their Actions workflows still run on GitHub, not inside the local container.
 ## Quick start
 
 Install Git, Node.js 20+ with `npx`, and Bash (macOS Bash 3.2 is supported).
+On Windows, run the launcher in WSL with Linux-installed tools. Restricted
+launches need POSIX file ownership, which native Windows Node.js lacks.
 GitHub CLI is optional for public clones, and required for listing exercises.
 Choose one engine; see the full [installation and setup guide](docs/container-engines.md)
 for macOS, Windows/WSL and Linux, licensing, resources, sockets and troubleshooting.
@@ -122,9 +124,10 @@ fails closed. Even with `--trust`:
   `FROM image` or `FROM image AS stage` lines; variable bases and other forms
   that cannot be checked are refused. The CLI receives only basic runtime and
   engine settings, not the full host environment.
-- Resolved Feature metadata is also checked. If inspection finds an
-  `initializeCommand`, startup stops. This still does not make arbitrary
-  build/install code safe.
+- Use published Features. Local Features, including dependencies, can change
+  between inspection and startup and are refused. The launcher also checks
+  resolved Feature metadata and stops if it finds an `initializeCommand`.
+  This still does not make arbitrary build/install code safe.
 
 For trusted owners, an existing `GH_TOKEN` or the credential from `gh auth token`
 is passed using the CLI's `--remote-env`. For other owners this happens only with
@@ -185,7 +188,8 @@ It caches only a configuration fingerprint and host port numbers. Each cache
 is specific to a workspace and a Docker context/endpoint or Podman connection.
 Trusted launches use the clone's Git directory. Restricted launches use
 `~/.skills-docker-devcontainer` (private, mode `0700`, outside the clone) so
-a running container cannot redirect launcher writes. Use `--rebuild` if an
+a running container cannot redirect launcher writes. In WSL, keep your home
+directory on the Linux filesystem. Use `--rebuild` if an
 existing container's cache is missing, outdated or incompatible.
 
 Container environment parity adds `GITHUB_REPOSITORY`, `GITHUB_SERVER_URL`,

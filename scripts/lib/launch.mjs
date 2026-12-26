@@ -31,8 +31,8 @@ Bare names use owner "skills"; HTTPS /tree/<ref> and SSH clone URLs work.
 
 SKILLS_TRUSTED_OWNERS=skills,arilivigni replaces the default owner allowlist.
 Review code before trusting it. --trust alone never enables host initialization,
-privileges or automatic token forwarding. Restricted bind sources and build
-contexts must be the workspace root.
+privileges or automatic token forwarding. Restricted launches require published
+Features, workspace-root binds and build contexts, and Linux tools in WSL on Windows.
 Setup and engine differences: docs/container-engines.md`;
 
 async function main() {
@@ -86,6 +86,9 @@ async function main() {
     console.log(`Planned publications (availability checked at launch): ${JSON.stringify(adapted.ports)}`);
     console.log('Dry run only: no files cloned or written, no engine or lifecycle commands executed.');
     return;
+  }
+  if (!policy.trusted && typeof process.getuid !== 'function') {
+    throw new Error('Restricted launches require POSIX file ownership. On Windows, use WSL with Linux-installed Node.js, npx, Git and Bash.');
   }
   if (!policy.allowed) {
     if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error(`Owner ${repository.owner} is not trusted. Non-interactive execution refused; obtain consent then use --trust.`);

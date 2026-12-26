@@ -119,3 +119,15 @@ test('explicit and implicit restricted build contexts must resolve to the worksp
   assert.equal(modern.build.context, context.workspace);
   assert.equal(legacy.context, context.workspace);
 });
+
+test('restricted launches reject even workspace-local Features without affecting published or trusted Features', () => {
+  const options = { ...context, configDir: `${context.workspace}/.devcontainer/named` };
+  for (const source of ['./example', '../features/example', `${context.workspace}/.devcontainer/features/example`,
+    '${localWorkspaceFolder}/.devcontainer/features/example']) {
+    const config = { features: { [source]: {} } };
+    assert.throws(() => applyPolicy(config, options), /local Features/i);
+    assert.deepEqual(applyPolicy(config, { ...options, trusted: true }).config, config);
+  }
+  const published = { features: { 'ghcr.io/devcontainers/features/node:1': { version: 'lts' } } };
+  assert.deepEqual(applyPolicy(published, options).config, published);
+});

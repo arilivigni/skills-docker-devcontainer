@@ -179,6 +179,29 @@ test('restricted launches refuse shared, redirected or workspace-mounted state s
   assert.equal(fs.existsSync(path.join(dir, '.skills-docker-devcontainer')), false);
 });
 
+test('restricted launches direct users without POSIX ownership support to WSL before writing state', t => {
+  const { env, run } = restrictedLauncher(t);
+  env.NODE_OPTIONS = '--import=data:text/javascript,delete%20process.getuid';
+  const result = run('desktop');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /WSL.*Linux-installed Node\.js/);
+  assert.equal(fs.existsSync(path.join(env.HOME, '.skills-docker-devcontainer')), false);
+});
+
+test('restricted startup refuses local dependencies in the resolved Feature set', t => {
+  const { file, run, stub } = restrictedLauncher(t);
+  fs.writeFileSync(file, JSON.stringify({ image: 'example.invalid/base', features: { 'ghcr.io/owner/features/tool:1': {} } }));
+  const inspection = { mergedConfiguration: {}, featuresConfiguration: { featureSets: [
+    { sourceInformation: { type: 'oci' }, features: [{ id: 'tool' }] },
+    { sourceInformation: { type: 'file-path' }, features: [{ id: 'dependency' }] },
+  ] } };
+  stub('npx', `if [ "$3" = read-configuration ]; then echo '${JSON.stringify(inspection)}'
+    elif [ "$3" = up ]; then exit 2; fi`);
+  const result = run('desktop');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /local Feature/i);
+});
+
 test('restricted Dockerfile builds check raw base image labels before the CLI can substitute them', t => {
   const { dir, file, run, stub } = restrictedLauncher(t);
   fs.writeFileSync(path.join(dir, 'Dockerfile'), 'FROM scratch AS empty\nFROM example.invalid/base:1 AS base\nFROM base\n');
