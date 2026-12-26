@@ -300,6 +300,26 @@ test('Compose does not need publication inspection without adapter-managed ports
   assert.deepEqual(composePublications({ dockerComposeFile: 'compose.yml' }, '.', '.', { dockerPath: 'not-invoked' }), []);
 });
 
+test('Compose publication inspection resolves trusted paths using the CLI environment and keeps host IPs', t => {
+  const { dir, file } = workspace(t);
+  const engine = path.join(dir, 'docker');
+  fs.writeFileSync(engine, `#!/usr/bin/env node
+const assert = require('node:assert/strict');
+const path = require('node:path');
+assert.deepEqual(process.argv.slice(2), ['compose',
+  '-f', path.join(__dirname, 'shared files', 'base.yml'),
+  '-f', path.join(__dirname, '.devcontainer', 'compose.dev.yml'),
+  '-f', path.join(__dirname, 'fallback.yml'), 'config', '--format', 'json']);
+assert.equal(process.env.GH_TOKEN, undefined);
+console.log(JSON.stringify({services:{app:{ports:[{target:3000,published:'8080',host_ip:'192.0.2.10'}]}}}));
+`, { mode: 0o755 });
+  const config = { dockerComposeFile: ['${localWorkspaceFolder}/${localEnv:SHARED}/base.yml',
+    'compose.${env:PROFILE:default}.yml', '../${env:GH_TOKEN:fallback}.yml'], service: 'app', forwardPorts: [3000] };
+  const ports = composePublications(config, path.dirname(fs.realpathSync(file)), fs.realpathSync(dir), { dockerPath: engine,
+    env: { PATH: process.env.PATH, SHARED: 'shared files', PROFILE: 'dev', GH_TOKEN: 'not-for-the-cli' } });
+  assert.deepEqual(ports, [{ service: 'app', container: 3000, host: 8080, address: '192.0.2.10' }]);
+});
+
 test('restricted metadata checks reject image-label privileges before running the CLI', t => {
   const { dir } = workspace(t);
   const enginePath = path.join(dir, 'engine');

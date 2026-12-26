@@ -162,12 +162,24 @@ export function statePath(workspace, engine) {
 export function composePublications(config, configDir, workspace, engine) {
   if (!config.dockerComposeFile || !requestedPorts(config).length) return [];
   const files = Array.isArray(config.dockerComposeFile) ? config.dockerComposeFile : [config.dockerComposeFile];
-  const args = files.flatMap(file => ['-f', path.resolve(configDir, file.replaceAll('${localWorkspaceFolder}', workspace))]);
-  const merged = JSON.parse(command(engine.dockerPath, ['compose', ...args, 'config', '--format', 'json'], engine));
+  // Compose is trusted-only. Expand paths once, using the same environment the CLI will see.
+  const env = cliEnvironment(engine.env ?? process.env, true);
+  const args = files.flatMap(file => {
+    const expanded = file.replace(/\$\{([^}]*)\}/g, (token, expression) => {
+      const [kind, name, fallback = ''] = expression.split(':');
+      if (kind === 'localWorkspaceFolder') return workspace;
+      if (kind === 'localWorkspaceFolderBasename') return path.basename(workspace);
+      if (kind !== 'localEnv' && kind !== 'env') return token;
+      if (name === undefined) throw new Error(`Missing environment variable name in ${token}.`);
+      return Object.hasOwn(env, name) ? env[name] : fallback;
+    });
+    return ['-f', path.resolve(configDir, expanded)];
+  });
+  const merged = JSON.parse(command(engine.dockerPath, ['compose', ...args, 'config', '--format', 'json'], { env }));
   return Object.entries(merged.services).flatMap(([service, definition]) =>
     (definition.ports || []).filter(port => port.published && port.protocol !== 'udp').map(port => {
       if (!/^\d+$/.test(String(port.published))) throw new Error('Compose port ranges require an explicit local override.');
-      return { service, container: +port.target, host: +port.published };
+      return { service, container: +port.target, host: +port.published, address: port.host_ip };
     }));
 }
 

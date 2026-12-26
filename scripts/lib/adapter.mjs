@@ -9,6 +9,16 @@ function portNumber(value) {
   return +value;
 }
 
+function tcpMapping(value) {
+  const match = /^(?:([^:]+):)?(\d+):(\d+)(?:\/tcp)?$/i.exec(value);
+  if (!match || (match[1] && !net.isIPv4(match[1]))) return undefined;
+  return { address: match[1], host: portNumber(match[2]), container: portNumber(match[3]) };
+}
+
+function overlaps(a, b) {
+  return !a || !b || a === '0.0.0.0' || b === '0.0.0.0' || a === b;
+}
+
 function attributes(config, port) {
   const result = { ...config.otherPortsAttributes };
   for (const [key, value] of Object.entries(config.portsAttributes || {})) {
@@ -20,18 +30,23 @@ function attributes(config, port) {
 
 export function requestedPorts(config) {
   const ports = [];
-  const add = (service, container, host, required) => {
-    const duplicate = ports.find(port => port.service === service && port.container === container);
+  const add = (service, container, host, required, address) => {
+    const duplicate = ports.find(port => port.service === service && port.container === container &&
+      (!address || port.address === address));
     if (duplicate) {
       if (required && duplicate.host !== host) throw new Error(`Conflicting mappings for port ${container}.`);
       duplicate.required ||= required;
-    } else ports.push({ service, container, host, required });
+    } else ports.push({ service, container, host, required, address });
   };
   for (const value of Array.isArray(config.appPort) ? config.appPort : config.appPort === undefined ? [] : [config.appPort]) {
-    const match = /^(?:(?:127\.0\.0\.1:)?(\d+):)?(\d+)$/.exec(String(value));
-    if (!match) throw new Error(`Unsupported appPort: ${JSON.stringify(value)}. Use a number or hostPort:containerPort.`);
-    const container = portNumber(match[2]);
-    add(config.service, container, portNumber(match[1] || match[2]), true);
+    if (/^\d+$/.test(String(value))) {
+      const port = portNumber(value);
+      add(config.service, port, port, true, '127.0.0.1');
+    } else {
+      const mapping = tcpMapping(value);
+      if (!mapping) throw new Error(`Unsupported appPort: ${JSON.stringify(value)}. Use a number or [IPv4:]hostPort:containerPort.`);
+      add(config.service, mapping.container, mapping.host, true, mapping.address || '127.0.0.1');
+    }
   }
   for (const value of config.forwardPorts || []) {
     const match = /^(?:([a-z\d_.-]+):)?(\d+)$/i.exec(String(value));
@@ -57,9 +72,9 @@ function explicitPublications(args = []) {
     else if (args[i].startsWith('-p') && !args[i].startsWith('--')) value = args[i].slice(2);
     if (value !== undefined) {
       if (/\/udp$/i.test(value)) continue;
-      const match = /^(?:(?:127\.0\.0\.1|0\.0\.0\.0):)?(\d+):(\d+)(?:\/tcp)?$/.exec(value);
-      if (!match) throw new Error(`Cannot reconcile runArgs publication ${JSON.stringify(value)} with forwardPorts/appPort. Use explicit TCP host:container ports.`);
-      publications.push({ host: portNumber(match[1]), container: portNumber(match[2]) });
+      const mapping = tcpMapping(value);
+      if (!mapping) throw new Error(`Cannot reconcile runArgs publication ${JSON.stringify(value)} with forwardPorts/appPort. Use explicit TCP host:container ports.`);
+      publications.push(mapping);
     }
   }
   return publications;
@@ -84,18 +99,24 @@ export async function adaptConfig(config, { repository, user, allocate = availab
   const warnings = [];
   const ports = requestedPorts(config);
   const existing = ports.length ? (config.dockerComposeFile ? composePorts : explicitPublications(config.runArgs)) : [];
-  const reserved = new Set(existing.map(item => item.host));
-  const allocated = new Set();
+  const allocated = [];
   if (cachedHosts && cachedHosts.length !== ports.length) throw new Error('Cached port count changed. Use --rebuild.');
   for (const [index, port] of ports.entries()) {
-    const publication = existing.find(item => item.container === port.container && item.service === port.service);
+    const publications = existing.filter(item => item.container === port.container && item.service === port.service &&
+      (!port.address || !item.address || item.address === '0.0.0.0' || item.address === port.address));
+    const publication = publications.find(item => item.host === port.host) || publications[0];
     if (publication) {
       if (port.required && port.host !== publication.host) throw new Error(`Required local port ${port.host} conflicts with runArgs publication ${publication.host}.`);
       port.host = publication.host;
+      port.address = publication.address || '0.0.0.0';
       port.required = true;
       port.explicit = true;
     }
-    const conflicts = host => allocated.has(host) || (!port.explicit && reserved.has(host));
+    const address = port.address || '127.0.0.1';
+    const conflicts = host => {
+      const bound = other => other.host === host && overlaps(address, other.address);
+      return allocated.some(bound) || (!port.explicit && existing.some(bound));
+    };
     const preferred = port.host;
     if (cachedHosts) {
       const host = cachedHosts[index];
@@ -103,14 +124,14 @@ export async function adaptConfig(config, { repository, user, allocate = availab
         throw new Error(`Invalid cached allocation for port ${port.container}. Use --rebuild.`);
       }
       port.host = host;
-    } else if (conflicts(port.host) || !(await allocate(port.host))) {
+    } else if (conflicts(port.host) || (overlaps(address, '127.0.0.1') && !(await allocate(port.host)))) {
       if (port.required) throw new Error(`Required local port ${port.host} is unavailable (requireLocalPort/appPort). Stop its owner or choose an explicit local override.`);
       let attempts = 0;
       do { port.host = await allocate(0); } while (port.host && conflicts(port.host) && ++attempts < 20);
       if (!port.host || conflicts(port.host)) throw new Error('No available distinct local port.');
     }
     if (port.host !== preferred) warnings.push(`Port ${port.container} will use local port ${port.host}.`);
-    allocated.add(port.host);
+    allocated.push({ host: port.host, address });
   }
   const environment = { ...local.containerEnv, GITHUB_REPOSITORY: repository.slug,
     GITHUB_SERVER_URL: 'https://github.com', RepositoryName: repository.repo };
@@ -130,14 +151,15 @@ export async function adaptConfig(config, { repository, user, allocate = availab
     for (const port of ports) {
       if (port.explicit) continue;
       const service = compose.services[port.service] ||= {};
-      (service.ports ||= []).push({ target: port.container, published: String(port.host), host_ip: '127.0.0.1', protocol: 'tcp' });
+      (service.ports ||= []).push({ target: port.container, published: String(port.host), host_ip: port.address || '127.0.0.1', protocol: 'tcp' });
     }
     local.dockerComposeFile = [...(Array.isArray(local.dockerComposeFile) ? local.dockerComposeFile : [local.dockerComposeFile]), 'compose.local.json'];
     delete local.containerEnv;
     warnings.push('Compose uses compose.local.json for environment and ports; upstream Compose ports/mounts remain in effect.');
   } else {
     local.containerEnv = environment;
-    local.runArgs = [...(local.runArgs || []), ...ports.filter(port => !port.explicit).flatMap(port => ['-p', `127.0.0.1:${port.host}:${port.container}`])];
+    local.runArgs = [...(local.runArgs || []), ...ports.filter(port => !port.explicit).flatMap(port =>
+      ['-p', `${port.address || '127.0.0.1'}:${port.host}:${port.container}`])];
   }
   return { config: local, compose, ports, warnings };
 }

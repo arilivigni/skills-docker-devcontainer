@@ -93,6 +93,21 @@ test('explicit publications are not duplicated and cannot undermine requireLocal
     portsAttributes: { 3000: { requireLocalPort: true } } }, context), /conflicts with runArgs/);
 });
 
+test('explicit IPv4 binds are preserved and only overlapping addresses compete for a TCP port', async () => {
+  const runArgs = ['--publish=192.0.2.10:8080:3000/tcp'];
+  const result = await adaptConfig({ runArgs, forwardPorts: [3000, 8080],
+    appPort: ['127.0.0.2:8080:4000', '127.0.0.3:8080:4000'] }, context);
+  assert.deepEqual(result.config.runArgs, [...runArgs, '-p', '127.0.0.2:8080:4000',
+    '-p', '127.0.0.3:8080:4000', '-p', '127.0.0.1:8080:8080']);
+  const compose = await adaptConfig({ service: 'app', dockerComposeFile: 'compose.yml', appPort: '127.0.0.2:8080:4000' },
+    { ...context, composePorts: [{ service: 'other', address: '192.0.2.10', host: 8080, container: 3000 }] });
+  assert.equal(compose.compose.services.app.ports[0].host_ip, '127.0.0.2');
+  await assert.rejects(adaptConfig({ runArgs: ['-p', '0.0.0.0:8080:3000'], appPort: '127.0.0.2:8080:4000' }, context),
+    /Required local port 8080/);
+  await assert.rejects(adaptConfig({ runArgs: ['-p', '192.0.2.999:8080:3000'], forwardPorts: [3000] }, context), /Cannot reconcile/);
+  assert.throws(() => requestedPorts({ appPort: 'localhost:8080:3000' }), /Unsupported appPort/);
+});
+
 test('UDP publications pass through without claiming TCP ports', async () => {
   const runArgs = ['-p', '8125:8125/udp', '--publish=127.0.0.1:9000:8126/udp'];
   assert.deepEqual((await adaptConfig({ runArgs }, context)).config.runArgs, runArgs);

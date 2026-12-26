@@ -155,7 +155,10 @@ workspace.
 The adapter publishes numeric `forwardPorts` and `appPort` using loopback-bound
 TCP ports. Required local ports and explicit `appPort` mappings fail clearly if
 unavailable; optional ports can use another free host port, which is printed.
-Existing TCP publications reserve their host ports and are not duplicated.
+Existing TCP publications reserve their host ports on overlapping bind
+addresses and are not duplicated. Explicit IPv4 bindings in `runArgs`,
+`appPort` (e.g. `127.0.0.2:8080:80`) or Compose keep their address. The
+engine checks availability on other interfaces, not a loopback probe.
 UDP publications pass through unchanged and can share a port number with TCP.
 A `host:port` entry in **forwardPorts** means a service hostname, not a
 host-port mapping:
@@ -164,8 +167,10 @@ In **appPort**, `8080:80` means host port 8080 to container port 80.
 
 Compose uses an additional adjacent, excluded `compose.local.json` to set
 service environment and publications, because Compose ignores `runArgs` and
-`containerEnv`. Upstream Compose mounts and explicit publications remain in
-effect, including any non-loopback bindings.
+`containerEnv`. For trusted owners, the port check expands workspace and
+`${localEnv:NAME}` / `${env:NAME:default}` references in Compose file paths.
+Upstream Compose mounts and explicit publications remain in effect, including
+any non-loopback bindings.
 
 On reuse, the launcher regenerates the adapter from the policy-checked config.
 It caches only a configuration fingerprint and host port numbers in the clone's
