@@ -79,8 +79,9 @@ a standalone clone with its own `.git` directory, not a linked Git worktree.
 
 Config discovery follows `.devcontainer/devcontainer.json`, then
 `.devcontainer.json`, then `.devcontainer/<name>/devcontainer.json`. Multiple
-named configs require `--config-name` and print the choices. No config means
-the exercise needs no local environment: the launcher exits successfully.
+named configs require `--config-name` and print the choices. If no config file
+exists, the launcher exits successfully. A selected config must be a JSONC
+object; `null` and other scalar values are errors, not missing files.
 
 `--down` checks the origin of an existing workspace before removing containers.
 Compose projects are scoped to both the workspace path and the repository.
@@ -181,6 +182,10 @@ workspace root as the build context.
 The adapter publishes numeric `forwardPorts` and `appPort` using loopback-bound
 TCP ports. Required local ports and explicit `appPort` mappings fail clearly if
 unavailable; optional ports can use another free host port, which is printed.
+Optional allocations never take a later required port. For `requireLocalPort`,
+exact local ports override ranges. Use `service:port` for a Compose sidecar.
+`otherPortsAttributes` applies only when no matching rule sets attributes.
+Distinct host ports can publish the same container port.
 Existing TCP publications reserve their host ports on overlapping bind
 addresses and are not duplicated, including Docker's `-p=hostPort:containerPort`
 shorthand. Explicit IPv4 bindings in `runArgs`, `appPort` (e.g.

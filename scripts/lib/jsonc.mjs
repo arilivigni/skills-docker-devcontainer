@@ -40,6 +40,14 @@ export function parseJSONC(text, name = 'configuration') {
   }
 }
 
+export function parseConfigObject(text, name) {
+  const config = parseJSONC(text, name);
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    throw new Error(`${name}: devcontainer config must be an object.`);
+  }
+  return config;
+}
+
 export function mergePatch(target, patch) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return structuredClone(patch);
   const result = target && typeof target === 'object' && !Array.isArray(target) ? structuredClone(target) : {};

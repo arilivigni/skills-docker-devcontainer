@@ -23,24 +23,35 @@ function overlaps(a, b) {
   return !a || !b || a === '0.0.0.0' || b === '0.0.0.0' || a === b;
 }
 
-function attributes(config, port) {
-  const result = { ...config.otherPortsAttributes };
+const localHosts = new Set(['localhost', '127.0.0.1']);
+
+function requiresLocalPort(config, port, host) {
+  const local = localHosts.has(host);
+  const matches = [];
   for (const [key, value] of Object.entries(config.portsAttributes || {})) {
     const range = /^(\d+)-(\d+)$/.exec(key);
-    if (+key === port || range && port >= +range[1] && port <= +range[2]) Object.assign(result, value);
+    const endpoint = /^([^:]+):(\d+)$/.exec(key);
+    let order;
+    if (local && /^\d+$/.test(key) && +key === port) order = -1;
+    else if (endpoint && endpoint[1] === host && +endpoint[2] === port) order = port;
+    else if (local && range && port >= +range[1] && port <= +range[2]) order = +range[1];
+    else continue;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`Invalid portsAttributes rule: ${key}`);
+    if (Object.keys(value).length) matches.push({ order, value });
   }
-  return result;
+  if (!matches.length) return config.otherPortsAttributes?.requireLocalPort === true;
+  // Exact ports override ranges. As in VS Code, consider ranges in order of their start port.
+  matches.sort((a, b) => a.order - b.order);
+  return matches.find(match => match.value.requireLocalPort !== undefined)?.value.requireLocalPort === true;
 }
 
 export function requestedPorts(config) {
   const ports = [];
   const add = (service, container, host, required, address) => {
     const duplicate = ports.find(port => port.service === service && port.container === container &&
-      (!address || port.address === address));
-    if (duplicate) {
-      if (required && duplicate.host !== host) throw new Error(`Conflicting mappings for port ${container}.`);
-      duplicate.required ||= required;
-    } else ports.push({ service, container, host, required, address });
+      (!required || port.host === host) && (!address || port.address === address));
+    if (duplicate) duplicate.required ||= required;
+    else ports.push({ service, container, host, required, address });
   };
   for (const value of Array.isArray(config.appPort) ? config.appPort : config.appPort === undefined ? [] : [config.appPort]) {
     if (!config.dockerComposeFile && nonTcpPublication(value)) continue;
@@ -56,14 +67,14 @@ export function requestedPorts(config) {
   for (const value of config.forwardPorts || []) {
     const match = /^(?:([a-z\d_.-]+):)?(\d+)$/i.exec(String(value));
     if (!match) throw new Error(`Unsupported forwardPorts entry: ${JSON.stringify(value)}`);
-    const host = match[1];
+    const host = match[1] || 'localhost';
     const container = portNumber(match[2]);
     let service = config.service;
-    if (host && !['localhost', '127.0.0.1'].includes(host)) {
+    if (!localHosts.has(host)) {
       if (!config.dockerComposeFile) throw new Error(`Cannot publish ${value}: forwarding another host requires a Compose service.`);
       service = host;
     }
-    add(service, container, container, attributes(config, container).requireLocalPort === true);
+    add(service, container, container, requiresLocalPort(config, container, host));
   }
   return ports;
 }
@@ -104,20 +115,26 @@ export async function adaptConfig(config, { repository, user, allocate = availab
   const warnings = [];
   const requested = requestedPorts(config);
   const existing = requested.length ? (config.dockerComposeFile ? composePorts : explicitPublications(config.runArgs)) : [];
+  const usedPublications = new Set();
   const ports = [];
   for (const port of requested) {
     const publications = existing.filter(item => item.container === port.container && item.service === port.service &&
       (!port.address || !item.address || item.address === '0.0.0.0' || item.address === port.address));
-    const publication = publications.find(item => item.host === port.host) || publications.find(item => item.host !== 0);
+    // An upstream binding already used by appPort isn't an alternative for a separate forward.
+    const publication = publications.find(item => item.host === port.host) ||
+      (!port.address && publications.find(item => item.host !== 0 && !usedPublications.has(item)));
     if (publication) {
       if (port.required && port.host !== publication.host) {
         throw new Error(`Required local port ${port.host} conflicts with ${config.dockerComposeFile ? 'Compose' : 'runArgs'} publication ${publication.host}.`);
       }
+      // One wildcard publication may satisfy several address-specific requests.
+      if (usedPublications.has(publication)) continue;
+      usedPublications.add(publication);
       port.host = portNumber(publication.host);
       port.address = publication.address || '0.0.0.0';
       port.required = true;
       port.explicit = true;
-    } else if (publications.length) {
+    } else if (publications.some(item => item.host === 0)) {
       if (port.required) throw new Error(`Required local port ${port.host} cannot be guaranteed by a dynamic Compose publication. Specify a fixed host port.`);
       warnings.push(`Compose assigns a dynamic host port for ${port.service}:${port.container}. Check the engine's port listing after startup.`);
       continue;
@@ -125,12 +142,13 @@ export async function adaptConfig(config, { repository, user, allocate = availab
     ports.push(port);
   }
   const allocated = [];
+  const required = ports.filter(port => port.required);
   if (cachedHosts && cachedHosts.length !== ports.length) throw new Error('Cached port count changed. Use --rebuild.');
   for (const [index, port] of ports.entries()) {
     const address = port.address || '127.0.0.1';
     const conflicts = host => {
       const bound = other => other.host === host && overlaps(address, other.address);
-      return allocated.some(bound) || (!port.explicit && existing.some(bound));
+      return allocated.some(bound) || (!port.explicit && existing.some(bound)) || (!port.required && required.some(bound));
     };
     const preferred = port.host;
     if (cachedHosts) {

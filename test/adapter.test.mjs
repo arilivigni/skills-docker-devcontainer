@@ -91,12 +91,47 @@ test('requireLocalPort is strict, while optional ports fall back and stay distin
     { ...context, allocate: async () => undefined }), /Required/);
 });
 
+test('exact port and service rules take precedence over broader port defaults', async () => {
+  const portsAttributes = { 3000: { requireLocalPort: true }, '3000-3010': { requireLocalPort: false },
+    4000: { requireLocalPort: false }, '4000-4010': { requireLocalPort: true }, 5000: { label: 'app' }, 5001: {} };
+  const ports = requestedPorts({ forwardPorts: [3000, 3001, 4000, 4001, 5000, 5001, 6000], portsAttributes,
+    otherPortsAttributes: { requireLocalPort: true } });
+  assert.deepEqual(ports.map(port => port.required), [true, false, false, true, false, true, true]);
+  const compose = { ...fixture('compose.json'), portsAttributes: { 'db:5432': { requireLocalPort: true } } };
+  await assert.rejects(adaptConfig(compose, { ...context,
+    composePorts: [{ service: 'db', container: 5432, host: 5544 }] }), /Required local port 5432/);
+});
+
+test('an optional fallback cannot take a later required port', async () => {
+  let next = 49152;
+  const result = await adaptConfig({ forwardPorts: [3000, 49152], portsAttributes: { 49152: { requireLocalPort: true } } },
+    { ...context, allocate: async port => port === 3000 ? undefined : port || next++ });
+  assert.deepEqual(result.ports.map(port => port.host), [49153, 49152]);
+});
+
 test('appPort supports numbers and host:container strings and deduplicates forwardPorts', async () => {
   const adapted = await adaptConfig({ appPort: [8080, '9000:3000'], forwardPorts: [3000], runArgs: ['--init'] }, context);
   assert.deepEqual(adapted.config.runArgs, ['--init', '-p', '127.0.0.1:8080:8080', '-p', '127.0.0.1:9000:3000']);
   assert.equal(adapted.config.appPort, undefined);
   for (const config of [{ appPort: '../x' }, { forwardPorts: [0] }, { forwardPorts: [65536] },
     { forwardPorts: ['db:5432'] }, { forwardPorts: ['8080:3000'] }]) assert.throws(() => requestedPorts(config));
+});
+
+test('different explicit host ports may publish the same container port', async () => {
+  const config = { appPort: ['8080:80', '8081:80', '8081:80', 80], forwardPorts: [80],
+    portsAttributes: { 80: { requireLocalPort: true } }, runArgs: ['-p', '127.0.0.1:8081:80'] };
+  const result = await adaptConfig(config, context);
+  assert.deepEqual(result.config.runArgs, [...config.runArgs, '-p', '127.0.0.1:8080:80', '-p', '127.0.0.1:80:80']);
+  assert.deepEqual(result.ports.map(port => port.host), [8080, 8081, 80]);
+  assert.deepEqual(await adaptConfig(config, { ...context, cachedHosts: [8080, 8081, 80] }), result);
+  for (const [existing, added] of [[80, 8080], [8080, 80]]) {
+    const split = await adaptConfig({ ...config, appPort: '8080:80', runArgs: ['-p', `${existing}:80`] }, context);
+    assert.deepEqual(split.config.runArgs, ['-p', `${existing}:80`, '-p', `127.0.0.1:${added}:80`]);
+  }
+  const wildcard = await adaptConfig({ appPort: ['127.0.0.1:8080:80', '127.0.0.2:8080:80'],
+    runArgs: ['-p', '8080:80'] }, context);
+  assert.deepEqual(wildcard.config.runArgs, ['-p', '8080:80']);
+  assert.deepEqual(wildcard.ports.map(port => port.host), [8080]);
 });
 
 test('merge patches replace arrays and remove null properties, without prototype pollution', () => {

@@ -142,6 +142,37 @@ function restrictedLauncher(t, { shell = false, inClone = false } = {}) {
   return { dir, file, run, stateFiles, stub, env, lastOverride };
 }
 
+test('a selected config must be an object even when applying a local override', t => {
+  const { file, run, env } = restrictedLauncher(t);
+  const patch = path.join(env.HOME, 'patch.json');
+  fs.writeFileSync(patch, '{"image":"example.invalid/base"}');
+  for (const value of [null, false, 0, '', [], 'image']) {
+    fs.writeFileSync(file, JSON.stringify(value));
+    const result = run('desktop');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /devcontainer config must be an object/);
+    assert.doesNotMatch(result.stdout, /no devcontainer config/);
+  }
+  assert.match(run('desktop', '', '--override-file', patch).stderr, /devcontainer config must be an object/);
+});
+
+test('dry runs and discovery reject a non-object GitHub config', t => {
+  const { env, stub } = restrictedLauncher(t);
+  stub('gh', `case "$1 $2" in
+    'auth status') exit 0 ;;
+    'search repos') echo '[{"name":"fixture"}]' ;;
+    'api repos/skills/fixture') echo '{"default_branch":"main"}' ;;
+    'api repos/skills/fixture/git/trees/'*) echo '{"tree":[{"type":"blob","mode":"100644","path":".devcontainer.json","sha":"fixture"}]}' ;;
+    'api repos/skills/fixture/git/blobs/fixture') echo '{"content":"${Buffer.from('false').toString('base64')}"}' ;;
+    *) exit 1 ;;
+  esac`);
+  for (const args of [[launch, 'fixture', '--dry-run'], [discover, '--devcontainer', '--json']]) {
+    const result = spawnSync('/bin/bash', args, { env, encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /devcontainer config must be an object/);
+  }
+});
+
 test('discovery, inspection, cloning and account lookups stay on github.com with an enterprise default', t => {
   const { dir, env, stub } = restrictedLauncher(t);
   env.GH_HOST = 'enterprise.example';

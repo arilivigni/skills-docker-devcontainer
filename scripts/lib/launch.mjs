@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
 import { createHash } from 'node:crypto';
 import { parseArgs, resolveInput, workspacePath } from './resolver.mjs';
-import { parseJSONC, mergePatch } from './jsonc.mjs';
+import { parseConfigObject, mergePatch } from './jsonc.mjs';
 import { trustedOwners, trustDecision, applyPolicy, summary } from './policy.mjs';
 import { adaptConfig } from './adapter.mjs';
 import { command, hostPath, githubCLI, authenticatedGh, remoteConfig, fetchWorkspace, verifyWorkspaceOrigin, localConfig,
@@ -61,14 +61,13 @@ async function main() {
     workspace = await fetchWorkspace(repository, workspace, useGh);
     source = localConfig(workspace, options.configName);
   }
-  if (!source.config) { console.log(`${repository.slug}: no devcontainer config; this exercise needs no local environment.`); return; }
+  if (source.relative === undefined) { console.log(`${repository.slug}: no devcontainer config; this exercise needs no local environment.`); return; }
   let config = source.config;
   if (options.override || options.overrideFile) {
     const file = options.overrideFile ? path.resolve(options.overrideFile) : path.join(root, 'overrides', `${repository.repo}.json`);
-    config = mergePatch(config, parseJSONC(fs.readFileSync(file, 'utf8'), file));
+    config = mergePatch(config, parseConfigObject(fs.readFileSync(file, 'utf8'), file));
     console.log(`Explicit local override: ${file}`);
   }
-  if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('devcontainer config must be an object.');
   let policy = trustDecision(repository.owner, { owners: trustedOwners(process.env.SKILLS_TRUSTED_OWNERS),
     consent: options.trust, forwardToken: options.forwardToken });
   console.log(`Config: ${source.relative}\n${summary(config, repository, policy)}`);

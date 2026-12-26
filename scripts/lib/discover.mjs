@@ -1,6 +1,6 @@
 import { githubCLI, github, remoteTree } from './runtime.mjs';
 import { resolveInput, selectConfig, configChoices } from './resolver.mjs';
-import { parseJSONC } from './jsonc.mjs';
+import { parseConfigObject } from './jsonc.mjs';
 
 async function main() {
   const args = process.argv.slice(2);
@@ -27,7 +27,7 @@ async function main() {
     for (const configName of choices) {
       const relative = selectConfig(files, configName || undefined);
       const blob = await github(`repos/${repository.slug}/git/blobs/${tree.find(entry => entry.path === relative).sha}`, true);
-      const config = parseJSONC(Buffer.from(blob.content, 'base64').toString('utf8'), relative);
+      const config = parseConfigObject(Buffer.from(blob.content, 'base64').toString('utf8'), relative);
       entries.push({ repository: repository.slug, configName,
         id: `${repository.repo}${configName ? `-${configName}` : ''}`,
         heavy: /\/universal:/.test(config.image || '') });

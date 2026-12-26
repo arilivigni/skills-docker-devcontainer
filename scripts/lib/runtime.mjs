@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { resolveInput, selectConfig } from './resolver.mjs';
-import { parseJSONC } from './jsonc.mjs';
+import { parseJSONC, parseConfigObject } from './jsonc.mjs';
 import { applyPolicy, summary } from './policy.mjs';
 import { requestedPorts } from './adapter.mjs';
 
@@ -58,7 +58,7 @@ export async function remoteConfig(repository, configName, useGh) {
   const entry = tree.find(item => item.path === selected);
   if (entry.mode === '120000') throw new Error('Symlinked devcontainer configs are not supported.');
   const blob = await github(`repos/${repository.slug}/git/blobs/${entry.sha}`, useGh);
-  return { relative: selected, config: parseJSONC(Buffer.from(blob.content, 'base64').toString('utf8'), selected) };
+  return { relative: selected, config: parseConfigObject(Buffer.from(blob.content, 'base64').toString('utf8'), selected) };
 }
 
 function gitDirectory(workspace) {
@@ -115,7 +115,7 @@ export function localConfig(workspace, configName) {
   if (rel.startsWith('..') || path.isAbsolute(rel) || fs.lstatSync(absolute).isSymbolicLink()) {
     throw new Error('Config must be a regular file inside the workspace.');
   }
-  return { relative, absolute, config: parseJSONC(fs.readFileSync(absolute, 'utf8'), relative) };
+  return { relative, absolute, config: parseConfigObject(fs.readFileSync(absolute, 'utf8'), relative) };
 }
 
 export function engineSettings(engine, env = process.env) {
