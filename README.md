@@ -109,9 +109,14 @@ fails closed. Even with `--trust`:
   Docker-in-Docker, are flagged and rejected.
 - Untrusted Compose configs and arbitrary `build.options` are refused because
   their host access cannot be safely established by the static checks.
-- Before restricted startup, image labels and resolved Feature metadata are
-  also checked. If inspection finds an `initializeCommand`, startup stops.
-  This still does not make arbitrary build/install code safe.
+- Before restricted startup, the launcher checks raw image labels, including
+  Dockerfile base images, before the CLI can expand host variables. Use literal
+  `FROM image` or `FROM image AS stage` lines; variable bases and other forms
+  that cannot be checked are refused. The CLI receives only basic runtime and
+  engine settings, not the full host environment.
+- Resolved Feature metadata is also checked. If inspection finds an
+  `initializeCommand`, startup stops. This still does not make arbitrary
+  build/install code safe.
 
 For trusted owners, an existing `GH_TOKEN` or the credential from `gh auth token`
 is passed using the CLI's `--remote-env`. For other owners this happens only with
@@ -143,6 +148,9 @@ writes the checked configuration to a private temporary directory outside the
 workspace and uses it for `read-configuration`, `up` and `exec`, then removes
 it. A running container cannot change that copy through the workspace mount.
 `--config` still points to the original file so relative paths resolve as before.
+For restricted builds, the same temporary directory holds the inspected
+Dockerfile and its optional `.dockerignore`; the build context stays in the
+workspace.
 
 The adapter publishes numeric `forwardPorts` and `appPort` using loopback-bound
 TCP ports. Required local ports and explicit `appPort` mappings fail clearly if

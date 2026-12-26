@@ -113,12 +113,13 @@ test('noninteractive untrusted launch refuses before engine execution or adapter
 
 function restrictedLauncher(t, { shell = false } = {}) {
   const { dir, file } = workspace(t);
-  fs.writeFileSync(file, JSON.stringify({ build: { dockerfile: 'Dockerfile' }, forwardPorts: [3000] }));
+  fs.writeFileSync(file, JSON.stringify({ image: 'example.invalid/base', forwardPorts: [3000] }));
   const stub = (name, script) => fs.writeFileSync(path.join(dir, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
   stub('gh', 'exit 1');
   stub('docker', `case "$1" in
     context) echo "$TEST_CONTEXT" ;;
     ps) echo "$TEST_CONTAINER" ;;
+    image) echo '[{"Config":{"Labels":{}}}]' ;;
     info|rm) exit 0 ;;
     *) exit 1 ;;
   esac`);
@@ -132,6 +133,66 @@ function restrictedLauncher(t, { shell = false } = {}) {
     .map(name => path.join(dir, '.git', name));
   return { dir, file, run, stateFiles, stub, env };
 }
+
+test('restricted Dockerfile builds check raw base image labels before the CLI can substitute them', t => {
+  const { dir, file, run, stub } = restrictedLauncher(t);
+  fs.writeFileSync(path.join(dir, 'Dockerfile'), 'FROM scratch AS empty\nFROM example.invalid/base:1 AS base\nFROM base\n');
+  stub('docker', `case "$1" in
+    image)
+      [ "$3" = example.invalid/base:1 ] || exit 1
+      printf '%s\\n' '${JSON.stringify([{ Config: { Labels: {
+        'devcontainer.metadata': JSON.stringify([{ containerEnv: { VALUE: '${env:HOST_CREDENTIAL}' } }]),
+      } } }])}' ;;
+    context) echo desktop ;;
+    ps|info) exit 0 ;;
+    *) exit 1 ;;
+  esac`);
+  stub('npx', `if [ "$3" = read-configuration ]; then exit 2; fi`);
+  for (const config of [{ build: { dockerfile: '../Dockerfile' } }, { dockerFile: '${localWorkspaceFolder}/Dockerfile' }]) {
+    fs.writeFileSync(file, JSON.stringify(config));
+    const result = run('desktop');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /cannot interpolate host environment/);
+  }
+});
+
+test('restricted builds keep the inspected Dockerfile and original context through startup', t => {
+  const { dir, file, run, env } = restrictedLauncher(t, { shell: true });
+  env.HOST_CREDENTIAL = 'fixture-only';
+  env.DOCKER_CONTEXT = 'desktop';
+  fs.writeFileSync(file, JSON.stringify({ build: { dockerfile: '../Dockerfile' } }));
+  fs.writeFileSync(path.join(dir, 'Dockerfile'), 'FROM example.invalid/base\n');
+  fs.writeFileSync(path.join(dir, 'Dockerfile.dockerignore'), 'ignored\n');
+  fs.writeFileSync(path.join(dir, 'npx'), `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const action = process.argv[4];
+if (!action) process.exit(0);
+const option = name => process.argv[process.argv.indexOf(name) + 1];
+const config = JSON.parse(fs.readFileSync(option('--override-config'), 'utf8'));
+const workspace = option('--workspace-folder');
+const dockerfile = path.resolve(path.dirname(option('--config')), config.build.dockerfile);
+fs.writeFileSync(path.join(workspace, 'Dockerfile'), 'FROM changed\\n');
+assert.equal(fs.readFileSync(dockerfile, 'utf8'), 'FROM example.invalid/base\\n');
+assert.equal(fs.readFileSync(dockerfile + '.dockerignore', 'utf8'), 'ignored\\n');
+assert.equal(config.build.context, workspace);
+assert.equal(process.env.HOST_CREDENTIAL, undefined);
+assert.equal(process.env.DOCKER_CONTEXT, 'desktop');
+if (action === 'read-configuration') console.log(JSON.stringify({ configuration: config, mergedConfiguration: config }));
+`);
+  const result = run('desktop');
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('restricted builds refuse Dockerfiles with an unresolved base image', t => {
+  const { dir, file, run } = restrictedLauncher(t);
+  fs.writeFileSync(file, JSON.stringify({ dockerFile: '../Dockerfile' }));
+  fs.writeFileSync(path.join(dir, 'Dockerfile'), 'ARG BASE\nFROM ${BASE}\n');
+  const result = run('desktop');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /literal FROM/);
+});
 
 test('reuse regenerates the restricted adapter and keeps allocations separate by Docker context', t => {
   const { file, run, stateFiles } = restrictedLauncher(t);

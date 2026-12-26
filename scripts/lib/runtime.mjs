@@ -171,25 +171,60 @@ export function composePublications(config, configDir, workspace, engine) {
     }));
 }
 
+function cliEnvironment(env, trusted) {
+  // The CLI expands host variables in image metadata before returning it for inspection.
+  const safe = trusted ? { ...env } : {};
+  if (!trusted) {
+    for (const key of ['PATH', 'HOME', 'USER', 'TMPDIR', 'LANG', 'TERM', 'XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME',
+      'XDG_DATA_HOME', 'SSH_AUTH_SOCK', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'DOCKER_CERT_PATH',
+      'DOCKER_TLS', 'DOCKER_TLS_VERIFY', 'DOCKER_DEFAULT_PLATFORM', 'CONTAINER_HOST', 'CONTAINER_CONNECTION',
+      'CONTAINER_SSHKEY', 'PODMAN_CONNECTIONS_CONF', 'CONTAINERS_CONF', 'CONTAINERS_STORAGE_CONF', 'REGISTRY_AUTH_FILE']) {
+      if (env[key] !== undefined) safe[key] = env[key];
+    }
+  }
+  delete safe.GH_TOKEN;
+  delete safe.GITHUB_TOKEN;
+  safe.npm_config_loglevel = 'error';
+  return safe;
+}
+
+const imageReference = /^[a-z\d][a-z\d._:/@-]*$/i;
+
+function dockerfileImages(file) {
+  const stages = new Set();
+  const images = new Set();
+  // Inspect every external stage rather than guessing which build target or ARG will win.
+  const error = 'Restricted Dockerfiles require literal FROM image references, optionally followed by AS stage.';
+  for (const line of fs.readFileSync(file, 'utf8').split(/[\r\n]/)) {
+    if (!/^\s*FROM/i.test(line)) continue;
+    const from = /^\s*FROM\s+(\S+)(?:\s+AS\s+([a-z\d_.-]+))?\s*$/i.exec(line);
+    if (!from || !imageReference.test(from[1])) throw new Error(error);
+    if (!stages.has(from[1])) images.add(from[1]);
+    if (from[2]) stages.add(from[2]);
+  }
+  if (!images.size) throw new Error(error);
+  images.delete('scratch'); // Docker's empty base has no registry image or labels.
+  return images;
+}
+
 export function inspectMetadata(config, common, engine, context, repository, policy) {
   function check(entry) {
     // Unlike the source config, resolved metadata cannot be rewritten before the CLI uses it.
     if (Object.hasOwn(entry, 'initializeCommand')) throw new Error('Restricted metadata cannot contain initializeCommand.');
     return applyPolicy(entry, context).config;
   }
-  const env = { ...engine.env, npm_config_loglevel: 'error' };
-  delete env.GH_TOKEN;
-  delete env.GITHUB_TOKEN;
-  if (config.image) {
-    if (typeof config.image !== 'string' || !/^[a-z\d][a-z\d._:/@-]*$/i.test(config.image)) {
-      throw new Error('Invalid image reference.');
+  const env = cliEnvironment(engine.env, false);
+  const references = context.privateDockerfile ? dockerfileImages(context.privateDockerfile) : [config.image];
+  for (const image of references) {
+    if (typeof image !== 'string' || !imageReference.test(image)) throw new Error('Invalid image reference.');
+    let raw = command(engine.dockerPath, ['image', 'inspect', image], { env, optional: true });
+    if (raw === undefined) {
+      console.log(`Inspecting image metadata before restricted execution: ${image}`);
+      command(engine.dockerPath, ['pull', image], { env });
+      raw = command(engine.dockerPath, ['image', 'inspect', image], { env });
     }
-    if (command(engine.dockerPath, ['image', 'inspect', config.image], { env, optional: true }) === undefined) {
-      console.log(`Inspecting image metadata before restricted execution: ${config.image}`);
-      command(engine.dockerPath, ['pull', config.image], { env });
-    }
-    const images = JSON.parse(command(engine.dockerPath, ['image', 'inspect', config.image], { env }));
-    const metadata = JSON.parse(images[0].Config.Labels?.['devcontainer.metadata'] || '[]');
+    const [details] = JSON.parse(raw);
+    const metadata = JSON.parse(details.Config.Labels?.['devcontainer.metadata'] || '[]');
     for (const entry of Array.isArray(metadata) ? metadata : [metadata]) check(entry);
   }
   const inspection = JSON.parse(command('npx', ['--yes', '@devcontainers/cli', 'read-configuration',
@@ -264,8 +299,9 @@ export function writeAdapters(workspace, configPath, adapted) {
   return outputs[0][0];
 }
 
-export async function withCLIOverride({ trusted, workspace }, local, config, use) {
-  if (trusted) return use(local);
+export async function withCLIOverride(context, local, config, use) {
+  if (context.trusted) return use(local, context);
+  const { workspace, configDir } = context;
   // The workspace copy is writable by the container. Serialize the checked object, never reread that copy.
   const temp = fs.realpathSync(os.tmpdir());
   const relative = path.relative(workspace, temp);
@@ -274,22 +310,37 @@ export async function withCLIOverride({ trusted, workspace }, local, config, use
   }
   const dir = fs.mkdtempSync(path.join(temp, 'skills-launcher-'));
   const override = path.join(dir, 'devcontainer.local.json');
+  const dockerfile = path.join(dir, 'Dockerfile');
+  const options = { flag: 'wx', mode: 0o600 };
   try {
-    fs.writeFileSync(override, JSON.stringify(config), { flag: 'wx', mode: 0o600 });
-    return await use(override);
+    const snapshot = structuredClone(config);
+    const legacy = Object.hasOwn(snapshot, 'dockerFile');
+    const build = legacy ? snapshot : snapshot.build;
+    const key = legacy ? 'dockerFile' : 'dockerfile';
+    if (build && Object.hasOwn(build, key)) {
+      // Keep the CLI on the exact FROM statements we inspect, without moving the build context.
+      const original = path.resolve(configDir, build[key].replaceAll('${localWorkspaceFolder}', workspace));
+      const content = readLauncherFile(workspace, original);
+      if (content === undefined) throw new Error(`Dockerfile not found: ${original}`);
+      fs.writeFileSync(dockerfile, content, options);
+      const ignore = readLauncherFile(workspace, `${original}.dockerignore`);
+      if (ignore !== undefined) fs.writeFileSync(`${dockerfile}.dockerignore`, ignore, options);
+      build[key] = dockerfile;
+      if (!build.context) build.context = path.dirname(original);
+      context = { ...context, privateDockerfile: dockerfile };
+    }
+    fs.writeFileSync(override, JSON.stringify(snapshot), options);
+    return await use(override, context);
   } finally {
-    fs.rmSync(override, { force: true });
+    for (const file of [override, dockerfile, `${dockerfile}.dockerignore`]) fs.rmSync(file, { force: true });
     fs.rmdirSync(dir);
   }
 }
 
-export async function runCLI(args, { env, token, interactive = false }) {
-  const safeEnv = { ...env, npm_config_loglevel: 'error' };
-  delete safeEnv.GH_TOKEN;
-  delete safeEnv.GITHUB_TOKEN;
+export async function runCLI(args, { env, trusted, token, interactive = false }) {
   // Tokens reach only explicit --remote-env, never the host initializer's environment.
   const child = spawn('npx', ['--yes', '@devcontainers/cli', ...args], {
-    env: safeEnv, stdio: interactive ? 'inherit' : ['inherit', 'pipe', 'pipe'],
+    env: cliEnvironment(env, trusted), stdio: interactive ? 'inherit' : ['inherit', 'pipe', 'pipe'],
   });
   if (!interactive) {
     for (const [stream, target] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
