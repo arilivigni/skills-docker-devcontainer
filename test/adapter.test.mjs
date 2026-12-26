@@ -108,9 +108,11 @@ test('merge patches replace arrays and remove null properties, without prototype
 });
 
 test('explicit publications are not duplicated and cannot undermine requireLocalPort', async () => {
-  const result = await adaptConfig({ runArgs: ['--publish=127.0.0.1:8080:3000'], forwardPorts: [3000] }, context);
-  assert.deepEqual(result.config.runArgs, ['--publish=127.0.0.1:8080:3000']);
-  assert.equal(result.ports[0].host, 8080);
+  for (const arg of ['--publish=127.0.0.1:8080:3000', '-p=127.0.0.1:8080:3000/tcp', '-p8080:3000']) {
+    const result = await adaptConfig({ runArgs: [arg], forwardPorts: [3000] }, context);
+    assert.deepEqual(result.config.runArgs, [arg]);
+    assert.equal(result.ports[0].host, 8080);
+  }
   await assert.rejects(adaptConfig({ runArgs: ['-p', '8080:3000'], forwardPorts: [3000],
     portsAttributes: { 3000: { requireLocalPort: true } } }, context), /conflicts with runArgs/);
 });
@@ -130,11 +132,16 @@ test('explicit IPv4 binds are preserved and only overlapping addresses compete f
   assert.throws(() => requestedPorts({ appPort: 'localhost:8080:3000' }), /Unsupported appPort/);
 });
 
-test('UDP publications pass through without claiming TCP ports', async () => {
-  const runArgs = ['-p', '8125:8125/udp', '--publish=127.0.0.1:9000:8126/udp'];
+test('UDP and SCTP publications pass through without claiming TCP ports', async () => {
+  const runArgs = ['-p', '8125:8125/udp', '--publish=127.0.0.1:9000:8126/udp', '-p=8125:8125/sctp'];
   assert.deepEqual((await adaptConfig({ runArgs }, context)).config.runArgs, runArgs);
   const result = await adaptConfig({ runArgs, forwardPorts: [8125] }, context);
   assert.deepEqual(result.config.runArgs, [...runArgs, '-p', '127.0.0.1:8125:8125']);
+  const nonTCP = ['127.0.0.1:3000:3000/sctp', '127.0.0.1:3000:3000/udp'];
+  const mixed = await adaptConfig({ appPort: [3000, ...nonTCP] }, context);
+  assert.deepEqual(mixed.config.appPort, nonTCP);
+  assert.deepEqual(mixed.config.runArgs, ['-p', '127.0.0.1:3000:3000']);
+  assert.deepEqual(mixed.ports.map(port => port.host), [3000]);
 });
 
 test('unmanaged publications do not require a fixed TCP host port', async () => {

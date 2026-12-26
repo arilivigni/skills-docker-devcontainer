@@ -9,6 +9,10 @@ function portNumber(value) {
   return +value;
 }
 
+function nonTcpPublication(value) {
+  return typeof value === 'string' && /\/(?:udp|sctp)$/i.test(value);
+}
+
 function tcpMapping(value) {
   const match = /^(?:([^:]+):)?(\d+):(\d+)(?:\/tcp)?$/i.exec(value);
   if (!match || (match[1] && !net.isIPv4(match[1]))) return undefined;
@@ -39,6 +43,7 @@ export function requestedPorts(config) {
     } else ports.push({ service, container, host, required, address });
   };
   for (const value of Array.isArray(config.appPort) ? config.appPort : config.appPort === undefined ? [] : [config.appPort]) {
+    if (!config.dockerComposeFile && nonTcpPublication(value)) continue;
     if (/^\d+$/.test(String(value))) {
       const port = portNumber(value);
       add(config.service, port, port, true, '127.0.0.1');
@@ -69,9 +74,9 @@ function explicitPublications(args = []) {
     let value;
     if (args[i] === '-p' || args[i] === '--publish') value = args[++i];
     else if (args[i].startsWith('--publish=')) value = args[i].slice(10);
-    else if (args[i].startsWith('-p') && !args[i].startsWith('--')) value = args[i].slice(2);
+    else if (args[i].startsWith('-p')) value = args[i].replace(/^-p=?/, '');
     if (value !== undefined) {
-      if (/\/udp$/i.test(value)) continue;
+      if (nonTcpPublication(value)) continue;
       const mapping = tcpMapping(value);
       if (!mapping) throw new Error(`Cannot reconcile runArgs publication ${JSON.stringify(value)} with forwardPorts/appPort. Use explicit TCP host:container ports.`);
       publications.push(mapping);
@@ -152,7 +157,11 @@ export async function adaptConfig(config, { repository, user, allocate = availab
     delete local.remoteEnv.CODESPACES;
     delete local.remoteEnv.CODESPACE_NAME;
   }
-  delete local.appPort;
+  // The single-container CLI publishes string appPort entries verbatim.
+  if (Array.isArray(local.appPort)) {
+    local.appPort = local.appPort.filter(nonTcpPublication);
+    if (!local.appPort.length) delete local.appPort;
+  } else if (!nonTcpPublication(local.appPort)) delete local.appPort;
   let compose;
   if (local.dockerComposeFile) {
     if (typeof local.service !== 'string' || !/^[a-z\d][a-z\d_.-]*$/i.test(local.service)) throw new Error('Compose config requires a valid service.');

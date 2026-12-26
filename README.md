@@ -182,10 +182,12 @@ The adapter publishes numeric `forwardPorts` and `appPort` using loopback-bound
 TCP ports. Required local ports and explicit `appPort` mappings fail clearly if
 unavailable; optional ports can use another free host port, which is printed.
 Existing TCP publications reserve their host ports on overlapping bind
-addresses and are not duplicated. Explicit IPv4 bindings in `runArgs`,
-`appPort` (e.g. `127.0.0.2:8080:80`) or Compose keep their address. The
-engine checks availability on other interfaces, not a loopback probe.
-UDP publications pass through unchanged and can share a port number with TCP.
+addresses and are not duplicated, including Docker's `-p=hostPort:containerPort`
+shorthand. Explicit IPv4 bindings in `runArgs`, `appPort` (e.g.
+`127.0.0.2:8080:80`) or Compose keep their address. The engine checks
+availability on other interfaces, not a loopback probe. UDP and SCTP
+publications in `runArgs`, single-container `appPort` or Compose `ports`
+pass through unchanged and can share a port number with TCP.
 A `host:port` entry in **forwardPorts** means a service hostname, not a
 host-port mapping:
 `localhost:3000` works directly; `db:5432` requires a Compose service named `db`.
