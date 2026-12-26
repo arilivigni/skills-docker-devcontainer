@@ -182,8 +182,8 @@ test('unverified and legacy workspaces require restricted consent even for an al
   inspect();
 });
 
-test('a launcher-created clone retains owner trust only until its first restricted launch', t => {
-  const { dir, env, stub } = restrictedLauncher(t);
+function trustedClone({ dir, env, stub }) {
+  env.SKILLS_TRUSTED_OWNERS = 'not-trusted';
   env.FIXTURE = dir;
   stub('gh', `case "$1 $2" in
     'auth status') exit 0 ;;
@@ -192,10 +192,15 @@ test('a launcher-created clone retains owner trust only until its first restrict
     'auth token') echo fixture-only ;;
     *) exit 1 ;;
   esac`);
-  const clone = path.join(env.HOME, 'verified');
+  return path.join(env.HOME, 'verified');
+}
+
+test('a launcher-created clone retains owner trust only until its first restricted launch', t => {
+  const fixture = restrictedLauncher(t);
+  const { env } = fixture;
+  const clone = trustedClone(fixture);
   const start = (slug, ...args) => spawnSync(launch, [slug, '--dir', clone, '--no-shell', ...args],
     { env, encoding: 'utf8' });
-  env.SKILLS_TRUSTED_OWNERS = 'not-trusted';
   const slug = 'not-trusted/fixture';
   for (const name of [slug, 'Not-Trusted/Fixture']) {
     const result = start(name);
@@ -214,6 +219,19 @@ test('a launcher-created clone retains owner trust only until its first restrict
   assert.equal(restricted.status, 0, restricted.stderr);
   env.SKILLS_TRUSTED_OWNERS = 'not-trusted';
   assert.match(start(slug).stderr, /Non-interactive execution refused/);
+});
+
+test('a tracked config replaced by a FIFO is refused before consent without waiting for a writer', t => {
+  const { dir, file, env } = restrictedLauncher(t);
+  fs.unlinkSync(file);
+  const fifo = spawnSync('mkfifo', [file], { encoding: 'utf8' });
+  assert.equal(fifo.status, 0, fifo.stderr);
+  const result = spawnSync(launch, ['not-trusted/fixture', '--dir', dir, '--no-shell'],
+    { env, encoding: 'utf8', timeout: 5000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /unsafe launcher file|regular file/);
+  assert.doesNotMatch(result.stdout, /What will run/);
 });
 
 test('a selected config must be an object even when applying a local override', t => {
@@ -686,6 +704,45 @@ test('Podman state follows the selected connection, its URI and the configured d
 
 test('Compose does not need publication inspection without adapter-managed ports', () => {
   assert.deepEqual(composePublications({ dockerComposeFile: 'compose.yml' }, '.', '.', { dockerPath: 'not-invoked' }), []);
+});
+
+test('implicit Compose files are resolved once for the adapter and publication inspection', t => {
+  const fixture = restrictedLauncher(t);
+  const { env, file, dir, stub } = fixture;
+  const clone = trustedClone(fixture);
+  const config = { service: 'app', dockerComposeFile: [] };
+  fs.writeFileSync(file, JSON.stringify(config));
+  fs.writeFileSync(path.join(dir, 'docker-compose.yml'), 'services: {app: {image: example.invalid/base}}');
+  fs.writeFileSync(path.join(dir, 'docker-compose.override.yml'), 'services: {app: {init: true}}');
+  const log = path.join(env.HOME, 'compose-files');
+  stub('docker', `case "$1" in
+    context) echo desktop ;;
+    info|ps) exit 0 ;;
+    compose)
+      [ "$COMPOSE_ENV_FILES" = "$(pwd -P)/.env" ] || exit 2
+      shift
+      while [ "$1" = -f ]; do printf '%s\\n' "$2"; shift 2; done > "$HOME/compose-files"
+      echo '{"services":{"app":{"ports":[{"protocol":"tcp","target":3000}]}}}' ;;
+    *) exit 1 ;;
+  esac`);
+  const start = expected => {
+    const result = spawnSync(launch, ['not-trusted/fixture', '--dir', clone, '--no-shell'], { env, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    const root = fs.realpathSync(clone);
+    const paths = expected.map(name => path.join(root, name));
+    const local = parseJSONC(fs.readFileSync(path.join(env.HOME, 'last-override'), 'utf8'));
+    assert.deepEqual(local.dockerComposeFile.map(name => path.resolve(root, '.devcontainer', name)),
+      [...paths, path.join(root, '.devcontainer', 'compose.local.json')]);
+    if (config.forwardPorts) assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), paths);
+    else assert.equal(fs.existsSync(log), false);
+  };
+  start(['docker-compose.yml', 'docker-compose.override.yml']);
+  config.forwardPorts = [3000];
+  fs.writeFileSync(path.join(clone, '.devcontainer', 'devcontainer.json'), JSON.stringify(config));
+  fs.writeFileSync(path.join(clone, '.env'), `COMPOSE_FILE=base.yml${path.delimiter}custom.yml\n`);
+  start(['base.yml', 'custom.yml']);
+  env.COMPOSE_FILE = 'ops/explicit.yml';
+  start(['ops/explicit.yml']);
 });
 
 test('Compose recognizes omitted and zero host ports as dynamic TCP publications', t => {

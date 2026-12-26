@@ -10,7 +10,7 @@ import { adaptConfig } from './adapter.mjs';
 import { command, hostPath, githubCLI, authenticatedGh, remoteConfig, fetchWorkspace, verifyWorkspaceOrigin,
   checkWorkspaceIdentity, localConfig,
   readLauncherFile, writeLauncherFile, engineSettings, cliSettings, managedContainers, writeAdapters, withCLIOverride, runCLI,
-  statePath, composeProject, composePublications, inspectMetadata } from './runtime.mjs';
+  statePath, composeProject, resolveComposeConfig, composePublications, inspectMetadata } from './runtime.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const help = `Usage: scripts/launch.sh <skill|owner/repo|GitHub URL> [flags]
@@ -109,6 +109,7 @@ async function main() {
   }
   const engine = engineSettings(options.engine);
   engine.env.COMPOSE_PROJECT_NAME = composeProject(workspace, repository.slug);
+  const launchConfig = resolveComposeConfig(checked.config, workspace, engine.env);
   const stateFile = statePath({ ...policyContext, slug: repository.slug }, engine);
   const stateRoot = policy.trusted ? workspace : path.dirname(stateFile);
   const cli = cliSettings(engine, policyContext, policy.trusted ? root : stateRoot);
@@ -119,8 +120,8 @@ async function main() {
     command(engine.dockerPath, ['rm', '-f', ...existing], engine);
   }
   const user = useGh ? githubCLI(['api', 'user', '--jq', '.login']) : undefined;
-  const composePorts = composePublications(checked.config, path.dirname(source.absolute), workspace, engine);
-  const fingerprint = createHash('sha256').update(JSON.stringify({ config: checked.config, source: source.relative, repository, user, composePorts,
+  const composePorts = composePublications(launchConfig, policyContext.configDir, workspace, engine);
+  const fingerprint = createHash('sha256').update(JSON.stringify({ config: launchConfig, source: source.relative, repository, user, composePorts,
     trusted: policy.trusted, forwardToken: policy.forwardToken })).digest('hex');
   let cachedHosts;
   if (existing.length && !options.rebuild) {
@@ -132,7 +133,7 @@ async function main() {
     cachedHosts = previous.cachedHosts;
   }
   // Never load executable configuration from cached state.
-  const adapted = await adaptConfig(checked.config, { repository, user, composePorts, cachedHosts });
+  const adapted = await adaptConfig(launchConfig, { repository, user, composePorts, cachedHosts });
   for (const warning of adapted.warnings) console.warn(`WARNING: ${warning}`);
   const local = policy.trusted ? writeAdapters(workspace, source.absolute, adapted) : undefined;
   const state = { fingerprint, cachedHosts: adapted.ports.map(port => port.host) };

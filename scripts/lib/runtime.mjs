@@ -119,12 +119,9 @@ export function localConfig(workspace, configName) {
   const relative = selectConfig(files, configName);
   if (!relative) return {};
   const absolute = path.join(workspace, relative);
-  const resolved = fs.realpathSync(absolute);
-  const rel = path.relative(fs.realpathSync(workspace), resolved);
-  if (rel.startsWith('..') || path.isAbsolute(rel) || fs.lstatSync(absolute).isSymbolicLink()) {
-    throw new Error('Config must be a regular file inside the workspace.');
-  }
-  return { relative, absolute, config: parseConfigObject(fs.readFileSync(absolute, 'utf8'), relative) };
+  const text = readLauncherFile(workspace, absolute);
+  if (text === undefined) throw new Error(`Tracked devcontainer config not found: ${relative}`);
+  return { relative, absolute, config: parseConfigObject(text, relative) };
 }
 
 export function engineSettings(engine, env = process.env) {
@@ -234,6 +231,23 @@ export function statePath({ workspace, trusted, slug }, engine) {
   return path.join(dir, `skills-launcher-${id}.json`);
 }
 
+export function resolveComposeConfig(config, workspace, env) {
+  if (!Array.isArray(config.dockerComposeFile) || config.dockerComposeFile.length) return config;
+  // The CLI discovers files relative to the workspace only while dockerComposeFile is empty.
+  const dotenv = path.join(workspace, '.env');
+  let selection = env.COMPOSE_FILE;
+  if (fs.statSync(dotenv, { throwIfNoEntry: false })?.isFile()) {
+    // The CLI stops passing --env-file once we append the explicit local override.
+    env.COMPOSE_ENV_FILES = dotenv;
+    if (!selection) selection = /^COMPOSE_FILE=(.+)$/m.exec(readLauncherFile(workspace, dotenv))?.[1].trim();
+  }
+  const files = selection ? selection.split(path.delimiter) : ['docker-compose.yml'];
+  if (!selection && fs.statSync(path.join(workspace, 'docker-compose.override.yml'), { throwIfNoEntry: false })?.isFile()) {
+    files.push('docker-compose.override.yml');
+  }
+  return { ...config, dockerComposeFile: files.map(file => path.resolve(workspace, file)) };
+}
+
 export function composePublications(config, configDir, workspace, engine) {
   if (!config.dockerComposeFile || !requestedPorts(config).length) return [];
   const files = Array.isArray(config.dockerComposeFile) ? config.dockerComposeFile : [config.dockerComposeFile];
@@ -250,7 +264,7 @@ export function composePublications(config, configDir, workspace, engine) {
     });
     return ['-f', path.resolve(configDir, expanded)];
   });
-  const merged = JSON.parse(command(engine.dockerPath, ['compose', ...args, 'config', '--format', 'json'], { env }));
+  const merged = JSON.parse(command(engine.dockerPath, ['compose', ...args, 'config', '--format', 'json'], { env, cwd: workspace }));
   return Object.entries(merged.services).flatMap(([service, definition]) =>
     (definition.ports || []).filter(port => (port.protocol ?? 'tcp').toLowerCase() === 'tcp').map(port => {
       // Both an omitted host port and "0" tell Compose to let the engine choose.

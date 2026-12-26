@@ -80,8 +80,9 @@ a standalone clone with its own `.git` directory, not a linked Git worktree.
 Config discovery follows `.devcontainer/devcontainer.json`, then
 `.devcontainer.json`, then `.devcontainer/<name>/devcontainer.json`. Multiple
 named configs require `--config-name` and print the choices. If no config file
-exists, the launcher exits successfully. A selected config must be a JSONC
-object; `null` and other scalar values are errors, not missing files.
+is tracked, the launcher exits successfully. A selected config must be a regular
+file containing a JSONC object; missing tracked files, symlinks, pipes and
+scalar values such as `null` are errors.
 
 `--down` checks the origin and recorded repository of an existing workspace
 before removing containers.
@@ -217,6 +218,11 @@ static service environment values and publish ports. Values in `containerEnv`
 that contain `$` stay in the Dev Containers CLI configuration. This lets the
 CLI resolve `${localEnv:NAME}` and workspace references while keeping literal
 `$NAME` text out of Compose's host-variable interpolation.
+With `"dockerComposeFile": []`, the launcher follows the Dev Containers CLI's
+workspace discovery order: `COMPOSE_FILE` in the host environment, then in
+the workspace `.env`, then `docker-compose.yml` and an optional
+`docker-compose.override.yml`. The port check and the generated adapter use
+the same upstream files in order, before `compose.local.json`.
 For trusted launches, the port check expands workspace and
 `${localEnv:NAME}` / `${env:NAME:default}` references in Compose file paths.
 Upstream Compose mounts and explicit publications remain in effect, including

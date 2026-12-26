@@ -196,7 +196,9 @@ export async function adaptConfig(config, { repository, user, allocate = availab
       const service = compose.services[port.service] ||= {};
       (service.ports ||= []).push({ target: port.container, published: String(port.host), host_ip: port.address || '127.0.0.1', protocol: 'tcp' });
     }
-    local.dockerComposeFile = [...(Array.isArray(local.dockerComposeFile) ? local.dockerComposeFile : [local.dockerComposeFile]), 'compose.local.json'];
+    const files = Array.isArray(local.dockerComposeFile) ? local.dockerComposeFile : [local.dockerComposeFile];
+    // A remote-only dry run leaves default-file discovery unresolved.
+    if (files.length) local.dockerComposeFile = [...files, 'compose.local.json'];
     warnings.push('Compose uses compose.local.json for environment and ports; upstream Compose ports/mounts remain in effect.');
   } else {
     local.containerEnv = environment;
