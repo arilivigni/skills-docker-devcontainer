@@ -129,6 +129,11 @@ fails closed. Even with `--trust`:
   resolved Feature metadata and stops if it finds an `initializeCommand`.
   This still does not make arbitrary build/install code safe.
 
+Even with `--dir .`, the launcher runs `npx` outside the exercise clone so
+the clone's npm configuration and local CLI package are not used. Trusted
+launches use the launcher's own checkout. Restricted launches use the private
+state directory and exclude workspace directories from the CLI's `PATH`.
+
 For trusted owners, an existing `GH_TOKEN` or the credential from `gh auth token`
 is passed using the CLI's `--remote-env`. For other owners this happens only with
 `--forward-token`, separately from execution consent. No token is written into

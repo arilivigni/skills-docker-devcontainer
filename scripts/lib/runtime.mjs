@@ -8,8 +8,8 @@ import { parseJSONC } from './jsonc.mjs';
 import { applyPolicy, summary } from './policy.mjs';
 import { requestedPorts } from './adapter.mjs';
 
-export function command(executable, args, { env = process.env, optional = false } = {}) {
-  const result = spawnSync(executable, args, { encoding: 'utf8', env, maxBuffer: 16 * 1024 * 1024 });
+export function command(executable, args, { env = process.env, cwd, optional = false } = {}) {
+  const result = spawnSync(executable, args, { encoding: 'utf8', env, cwd, maxBuffer: 16 * 1024 * 1024 });
   if (result.error?.code === 'ENOENT') {
     if (optional) return undefined;
     throw new Error(`Missing required tool: ${executable}. See docs/container-engines.md.`);
@@ -222,6 +222,21 @@ function cliEnvironment(env, trusted) {
   return safe;
 }
 
+export function cliSettings(engine, { workspace, trusted }, directory) {
+  // npx searches its working directory for project configuration and locally installed packages.
+  const cwd = fs.realpathSync(directory);
+  if (!outsideWorkspace(workspace, cwd)) throw new Error('Run the launcher from a separate checkout outside the exercise workspace.');
+  const env = cliEnvironment(engine.env, trusted);
+  if (!trusted && env.PATH) {
+    env.PATH = env.PATH.split(path.delimiter)
+      .filter(dir => path.isAbsolute(dir) && fs.existsSync(dir))
+      .map(dir => fs.realpathSync(dir))
+      .filter(dir => outsideWorkspace(workspace, dir))
+      .join(path.delimiter);
+  }
+  return { cwd, env, dockerPath: engine.dockerPath };
+}
+
 const imageReference = /^[a-z\d][a-z\d._:/@-]*$/i;
 
 function dockerfileImages(file) {
@@ -241,28 +256,27 @@ function dockerfileImages(file) {
   return images;
 }
 
-export function inspectMetadata(config, common, engine, context, repository, policy) {
+export function inspectMetadata(config, common, cli, context, repository, policy) {
   function check(entry) {
     // Unlike the source config, resolved metadata cannot be rewritten before the CLI uses it.
     if (Object.hasOwn(entry, 'initializeCommand')) throw new Error('Restricted metadata cannot contain initializeCommand.');
     return applyPolicy(entry, context).config;
   }
-  const env = cliEnvironment(engine.env, false);
   const references = context.privateDockerfile ? dockerfileImages(context.privateDockerfile) : [config.image];
   for (const image of references) {
     if (typeof image !== 'string' || !imageReference.test(image)) throw new Error('Invalid image reference.');
-    let raw = command(engine.dockerPath, ['image', 'inspect', image], { env, optional: true });
+    let raw = command(cli.dockerPath, ['image', 'inspect', image], { ...cli, optional: true });
     if (raw === undefined) {
       console.log(`Inspecting image metadata before restricted execution: ${image}`);
-      command(engine.dockerPath, ['pull', image], { env });
-      raw = command(engine.dockerPath, ['image', 'inspect', image], { env });
+      command(cli.dockerPath, ['pull', image], cli);
+      raw = command(cli.dockerPath, ['image', 'inspect', image], cli);
     }
     const [details] = JSON.parse(raw);
     const metadata = JSON.parse(details.Config.Labels?.['devcontainer.metadata'] || '[]');
     for (const entry of Array.isArray(metadata) ? metadata : [metadata]) check(entry);
   }
   const inspection = JSON.parse(command('npx', ['--yes', '@devcontainers/cli', 'read-configuration',
-    ...common, '--include-merged-configuration', '--include-features-configuration'], { env }));
+    ...common, '--include-merged-configuration', '--include-features-configuration'], cli));
   if (!inspection.mergedConfiguration) throw new Error('CLI did not return merged metadata; restricted execution refused.');
   if (inspection.configuration) check(inspection.configuration);
   for (const set of inspection.featuresConfiguration?.featureSets || []) {
@@ -370,10 +384,10 @@ export async function withCLIOverride(context, local, config, use) {
   }
 }
 
-export async function runCLI(args, { env, trusted, token, interactive = false }) {
+export async function runCLI(args, { env, cwd, token, interactive = false }) {
   // Tokens reach only explicit --remote-env, never the host initializer's environment.
   const child = spawn('npx', ['--yes', '@devcontainers/cli', ...args], {
-    env: cliEnvironment(env, trusted), stdio: interactive ? 'inherit' : ['inherit', 'pipe', 'pipe'],
+    cwd, env, stdio: interactive ? 'inherit' : ['inherit', 'pipe', 'pipe'],
   });
   if (!interactive) {
     for (const [stream, target] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {

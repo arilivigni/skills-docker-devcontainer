@@ -8,7 +8,7 @@ import { parseJSONC, mergePatch } from './jsonc.mjs';
 import { trustedOwners, trustDecision, applyPolicy, summary } from './policy.mjs';
 import { adaptConfig } from './adapter.mjs';
 import { command, authenticatedGh, remoteConfig, fetchWorkspace, verifyWorkspaceOrigin, localConfig,
-  readLauncherFile, writeLauncherFile, engineSettings, managedContainers, writeAdapters, withCLIOverride, runCLI,
+  readLauncherFile, writeLauncherFile, engineSettings, cliSettings, managedContainers, writeAdapters, withCLIOverride, runCLI,
   statePath, composeProject, composePublications, inspectMetadata } from './runtime.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -99,11 +99,12 @@ async function main() {
       policy = { ...policy, allowed: true };
     } finally { prompt.close(); }
   }
-  command('npx', ['--version']);
   const engine = engineSettings(options.engine);
   engine.env.COMPOSE_PROJECT_NAME = composeProject(workspace, repository.slug);
   const stateFile = statePath(policyContext, engine);
   const stateRoot = policy.trusted ? workspace : path.dirname(stateFile);
+  const cli = cliSettings(engine, policyContext, policy.trusted ? root : stateRoot);
+  command('npx', ['--version'], cli);
   const existing = managedContainers(engine, workspace, repository.slug);
   if (existing.length && options.rebuild) {
     // Free our own published ports before availability checks. Never touch other containers.
@@ -137,15 +138,14 @@ async function main() {
       '--id-label', `skills.launcher.repository=${repository.slug.toLowerCase()}`];
     if (!policy.trusted) {
       common.push('--mount-workspace-git-root=false');
-      inspectMetadata(adapted.config, common, engine, context, repository, policy);
+      inspectMetadata(adapted.config, common, cli, context, repository, policy);
     }
     if (token) common.push('--remote-env', `GH_TOKEN=${token}`);
     console.log(`Local publications: ${JSON.stringify(adapted.ports)}`);
     if (existing.length && !options.rebuild) console.warn('WARNING: reusing an existing container; use --rebuild to apply image, environment or port changes.');
-    const cli = { env: engine.env, trusted: policy.trusted, token };
-    await runCLI(['up', ...common, ...(options.rebuild ? ['--remove-existing-container', '--build-no-cache'] : [])], cli);
+    await runCLI(['up', ...common, ...(options.rebuild ? ['--remove-existing-container', '--build-no-cache'] : [])], { ...cli, token });
     console.log(`Exercise ready in ${workspace}`);
-    if (!options.noShell) await runCLI(['exec', ...common, 'bash'], { ...cli, interactive: true });
+    if (!options.noShell) await runCLI(['exec', ...common, 'bash'], { ...cli, token, interactive: true });
   });
 }
 

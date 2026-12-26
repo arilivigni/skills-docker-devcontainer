@@ -111,12 +111,12 @@ test('noninteractive untrusted launch refuses before engine execution or adapter
   assert.equal(fs.existsSync(path.join(dir, '.devcontainer/devcontainer.local.json')), false);
 });
 
-function restrictedLauncher(t, { shell = false } = {}) {
+function restrictedLauncher(t, { shell = false, inClone = false } = {}) {
   const { dir, file } = workspace(t);
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'skills-home-'));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   fs.writeFileSync(file, JSON.stringify({ image: 'example.invalid/base', forwardPorts: [3000] }));
-  const stub = (name, script) => fs.writeFileSync(path.join(dir, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  const stub = (name, script) => fs.writeFileSync(path.join(home, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
   stub('gh', 'exit 1');
   stub('docker', `case "$1" in
     context) echo "$TEST_CONTEXT" ;;
@@ -127,10 +127,10 @@ function restrictedLauncher(t, { shell = false } = {}) {
   esac`);
   stub('npx', `if [ "$3" = read-configuration ]; then echo '{"mergedConfiguration":{}}'
     elif [ "$3" = up ]; then cat "$9" > "$HOME/last-override"; fi`);
-  const env = { HOME: home, PATH: `${dir}${path.delimiter}${process.env.PATH}` };
+  const env = { HOME: home, PATH: `${home}${path.delimiter}${process.env.PATH}` };
   const run = (context, existing = '', ...args) => spawnSync('/bin/bash',
-    [launch, 'not-trusted/fixture', '--dir', dir, '--trust', ...(shell ? [] : ['--no-shell']), ...args], {
-      encoding: 'utf8', env: { ...env, TEST_CONTEXT: context, TEST_CONTAINER: existing },
+    [launch, 'not-trusted/fixture', '--dir', inClone ? '.' : dir, '--trust', ...(shell ? [] : ['--no-shell']), ...args], {
+      cwd: inClone ? dir : undefined, encoding: 'utf8', env: { ...env, TEST_CONTEXT: context, TEST_CONTAINER: existing },
     });
   const cache = path.join(home, '.skills-docker-devcontainer');
   const stateFiles = () => fs.readdirSync(cache).filter(name => name.startsWith('skills-launcher-'))
@@ -138,6 +138,23 @@ function restrictedLauncher(t, { shell = false } = {}) {
   const lastOverride = () => JSON.parse(fs.readFileSync(path.join(home, 'last-override'), 'utf8'));
   return { dir, file, run, stateFiles, stub, env, lastOverride };
 }
+
+test('launching from the clone with --dir . keeps every npx invocation outside it', t => {
+  const { dir, env, run, stub } = restrictedLauncher(t, { shell: true, inClone: true });
+  const bin = path.join(fs.realpathSync(dir), 'node_modules', '.bin');
+  fs.mkdirSync(bin, { recursive: true });
+  env.PATH = `${bin}${path.delimiter}${env.PATH}`;
+  stub('npx', `printf '%s|%s|%s\\n' "\${3:-$1}" "$(pwd -P)" "$PATH" >> "$HOME/npx-calls"
+    if [ "$3" = read-configuration ]; then echo '{"mergedConfiguration":{}}'; fi`);
+  const result = run('desktop');
+  assert.equal(result.status, 0, result.stderr);
+  const calls = fs.readFileSync(path.join(env.HOME, 'npx-calls'), 'utf8').trim().split('\n').map(line => line.split('|'));
+  assert.deepEqual(calls.map(([action]) => action), ['--version', 'read-configuration', 'up', 'exec']);
+  for (const [, cwd, search] of calls) {
+    assert.equal(cwd, fs.realpathSync(path.join(env.HOME, '.skills-docker-devcontainer')));
+    assert.equal(search.split(path.delimiter).includes(bin), false);
+  }
+});
 
 test('restricted launches keep state, adapters and Git exclusions out of container-writable paths', t => {
   const { dir, file, run, stateFiles, env } = restrictedLauncher(t);
@@ -231,7 +248,7 @@ test('restricted builds keep the inspected Dockerfile and original context throu
   fs.writeFileSync(file, JSON.stringify({ build: { dockerfile: '../Dockerfile' } }));
   fs.writeFileSync(path.join(dir, 'Dockerfile'), 'FROM example.invalid/base\n');
   fs.writeFileSync(path.join(dir, 'Dockerfile.dockerignore'), 'ignored\n');
-  fs.writeFileSync(path.join(dir, 'npx'), `#!/usr/bin/env node
+  fs.writeFileSync(path.join(env.HOME, 'npx'), `#!/usr/bin/env node
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -282,11 +299,11 @@ test('reuse regenerates the restricted adapter and keeps allocations separate by
 });
 
 test('restricted reuse isolates all CLI reads from changes to the adjacent adapter', t => {
-  const { dir, file, run, lastOverride } = restrictedLauncher(t, { shell: true });
+  const { dir, file, run, lastOverride, env } = restrictedLauncher(t, { shell: true });
   const first = run('desktop');
   assert.equal(first.status, 0, first.stderr);
   const expected = lastOverride();
-  fs.writeFileSync(path.join(dir, 'npx'), `#!/usr/bin/env node
+  fs.writeFileSync(path.join(env.HOME, 'npx'), `#!/usr/bin/env node
 const fs = require('node:fs');
 const path = require('node:path');
 const action = process.argv[4];
@@ -304,7 +321,7 @@ fs.appendFileSync(path.join(__dirname, 'calls'), JSON.stringify({ action, origin
 `);
   const result = run('desktop', 'existing');
   assert.equal(result.status, 0, result.stderr);
-  const calls = fs.readFileSync(path.join(dir, 'calls'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  const calls = fs.readFileSync(path.join(env.HOME, 'calls'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(calls.map(call => call.action), ['read-configuration', 'up', 'exec']);
   for (const call of calls) {
     assert.equal(call.original, fs.realpathSync(file));
