@@ -404,14 +404,40 @@ export function inspectMetadata(config, common, cli, context, repository, policy
   console.log('Resolved image/Feature policy:\n' + summary(merged, repository, policy));
 }
 
+function openLauncherFile(root, relative, flags) {
+  const { O_RDONLY, O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+  if (process.platform === 'darwin') {
+    // Darwin's O_NOFOLLOW_ANY covers every component and cannot be combined with O_NOFOLLOW.
+    const O_NOFOLLOW_ANY = 0x20000000;
+    return fs.openSync(path.join(root, relative), flags | O_NONBLOCK | O_NOFOLLOW_ANY, 0o600);
+  }
+  if (process.platform !== 'linux') throw new Error('Safe launcher file access requires macOS, Linux or WSL.');
+  // Anchor each lookup to the open parent so no mutable component is followed twice.
+  const parts = relative.split(path.sep);
+  const name = parts.pop();
+  const directoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW;
+  let parent = fs.openSync(root, directoryFlags);
+  try {
+    for (const part of parts) {
+      const next = fs.openSync(`/proc/self/fd/${parent}/${part}`, directoryFlags);
+      fs.closeSync(parent);
+      parent = next;
+    }
+    return fs.openSync(`/proc/self/fd/${parent}/${name}`, flags | O_NONBLOCK | O_NOFOLLOW, 0o600);
+  } finally {
+    fs.closeSync(parent);
+  }
+}
+
 function withLauncherFile(root, file, flags, use) {
   const relative = path.relative(root, file);
-  const expected = path.resolve(fs.realpathSync(root), relative);
+  const canonical = fs.realpathSync(root);
+  const expected = path.resolve(canonical, relative);
   if (relative.startsWith('..') || path.isAbsolute(relative) || fs.realpathSync(path.dirname(file)) !== path.dirname(expected)) {
     throw new Error(`Refusing to use a redirected launcher directory: ${path.dirname(file)}`);
   }
   // Open without truncating, then check the actual descriptor before reading or writing.
-  const fd = fs.openSync(file, flags | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK, 0o600);
+  const fd = openLauncherFile(canonical, relative, flags);
   try {
     const opened = fs.fstatSync(fd);
     const current = fs.lstatSync(file);

@@ -85,7 +85,10 @@ Config discovery follows `.devcontainer/devcontainer.json`, then
 named configs require `--config-name` and print the choices. If no config file
 is tracked, the launcher exits successfully. A selected config must be a regular
 file containing a JSONC object; missing tracked files, symlinks, pipes and
-scalar values such as `null` are errors.
+scalar values such as `null` are errors. When opening configs and restricted
+Dockerfile inputs, the launcher refuses symlinks in every path component
+below the workspace root. Linux and WSL require `/proc/self/fd` for these
+directory-relative lookups.
 
 `--down` checks the origin and recorded repository of an existing workspace
 before removing containers.

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { localConfig, writeAdapters, fetchWorkspace, inspectMetadata, managedContainers,
+import { localConfig, readLauncherFile, writeAdapters, fetchWorkspace, inspectMetadata, managedContainers,
   statePath, composeProject, composePublications } from '../scripts/lib/runtime.mjs';
 import { parseJSONC } from '../scripts/lib/jsonc.mjs';
 
@@ -71,6 +71,17 @@ test('Git exclusions cannot be redirected through the file or its parent directo
   assert.throws(write, /redirected/);
   assert.equal(fs.readFileSync(target, 'utf8'), 'keep\n');
   assert.equal(fs.existsSync(path.join(path.dirname(file), 'devcontainer.local.json')), false);
+});
+
+test('file acquisition rejects a directory symlink even when pathname checks are stale', t => {
+  const { dir } = workspace(t);
+  const root = fs.realpathSync(dir);
+  const alias = path.join(root, 'alias');
+  fs.symlinkSync('.devcontainer', alias, 'dir');
+  const file = path.join(alias, 'devcontainer.json');
+  const resolve = fs.realpathSync;
+  t.mock.method(fs, 'realpathSync', name => name === alias || name === file ? name : resolve(name));
+  assert.throws(() => readLauncherFile(root, file), /ELOOP|ENOTDIR|redirected/);
 });
 
 test('workspace reuse checks repository identity rather than trusting an arbitrary directory', async t => {
