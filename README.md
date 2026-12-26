@@ -132,8 +132,9 @@ fails closed. Even with `--trust`:
   This still does not make arbitrary build/install code safe.
 
 Install host tools outside the exercise clone. Before running Node or other
-host commands, both scripts exclude the destination, the enclosing checkout,
-relative entries and `node_modules/.bin` from `PATH`. This also applies to
+host commands, both scripts exclude the destination, enclosing checkouts,
+previously mounted restricted workspaces, relative entries and
+`node_modules/.bin` from `PATH`. This also applies to
 `--dry-run`. Use a normalized `--dir` path: `../new-clone` works, but
 `missing/../clone` is refused if `missing` doesn't exist.
 
@@ -205,8 +206,13 @@ It caches only a configuration fingerprint and host port numbers. Each cache
 is specific to a workspace and a Docker context/endpoint or Podman connection.
 Trusted launches use the clone's Git directory. Restricted launches use
 `~/.skills-docker-devcontainer` (private, mode `0700`, outside the clone) so
-a running container cannot redirect launcher writes. In WSL, keep your home
-directory on the Linux filesystem. Use `--rebuild` if an
+a running container cannot redirect launcher writes. Before starting a
+restricted container, the launcher also records its canonical workspace path
+in a private `workspace-*.root` file there. Both scripts use these records
+even if the container changes or removes `.git`. Keep the records while
+the workspaces exist, including after `--down`.
+
+In WSL, keep your home directory on the Linux filesystem. Use `--rebuild` if an
 existing container's cache is missing, outdated or incompatible.
 
 Container environment parity adds `GITHUB_REPOSITORY`, `GITHUB_SERVER_URL`,

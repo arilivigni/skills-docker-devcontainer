@@ -186,6 +186,13 @@ function privateStateDirectory(workspace) {
   if (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o777) !== 0o700) {
     throw new Error(`Restricted launches require a private state directory owned by the current user (mode 0700): ${dir}`);
   }
+  // Bash needs the mount boundary before resolving Node, even if the container changes .git.
+  const id = createHash('sha256').update(workspace).digest('hex');
+  const record = path.join(dir, `workspace-${id}.root`);
+  const root = `${workspace}\0`;
+  const previous = readLauncherFile(dir, record);
+  if (previous === undefined) writeLauncherFile(dir, record, root);
+  else if (previous !== root) throw new Error(`Private workspace record does not match the exercise path: ${record}`);
   return dir;
 }
 

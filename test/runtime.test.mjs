@@ -233,8 +233,10 @@ test('the shell bootstrap finds host Node outside explicit and default exercise 
   assert.equal(sibling.status, 0, sibling.stderr);
 });
 
-test('discovery and dry runs use host Node and gh from anywhere inside an exercise clone', t => {
-  const { dir, file, env, stub } = restrictedLauncher(t);
+test('discovery and dry runs exclude mounted clones even with nested or missing Git markers', t => {
+  const { dir, file, env, stub, run } = restrictedLauncher(t);
+  const first = run('desktop');
+  assert.equal(first.status, 0, first.stderr);
   const bin = path.join(dir, 'node_modules', '.bin');
   const alias = path.join(env.HOME, 'exercise-bin');
   fs.mkdirSync(bin, { recursive: true });
@@ -252,17 +254,43 @@ test('discovery and dry runs use host Node and gh from anywhere inside an exerci
       api) echo '{"tree":[]}' ;;
     esac`);
   env.PATH = [bin, alias, '.', '', env.PATH].join(path.delimiter);
-  for (const cwd of [dir, path.dirname(file)]) {
+  const inspect = cwd => {
     const result = spawnSync(discover, ['--json'], { cwd, env, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(JSON.parse(result.stdout), { include: [] });
     const dryRun = spawnSync(launch, ['not-trusted/fixture', '--dry-run', '--ref', 'main'], { cwd, env, encoding: 'utf8' });
     assert.equal(dryRun.status, 0, dryRun.stderr);
     assert.match(dryRun.stdout, /no devcontainer config/);
-  }
+  };
+  inspect(dir);
+  const nested = path.dirname(file);
+  fs.mkdirSync(path.join(nested, '.git'));
+  inspect(nested);
+  fs.rmdirSync(path.join(nested, '.git'));
+  fs.renameSync(path.join(dir, '.git'), path.join(dir, 'old-git'));
+  inspect(nested);
+  inspect(dir);
   for (const search of fs.readFileSync(path.join(env.HOME, 'gh-path'), 'utf8').trim().split('\n')) {
     assert.ok(search.split(path.delimiter).every(entry => path.isAbsolute(entry) && !fs.realpathSync(entry).startsWith(fs.realpathSync(dir))));
   }
+});
+
+test('bootstrap stops for an incomplete or redirected private workspace record', t => {
+  const { env, run, file } = restrictedLauncher(t);
+  const first = run('desktop');
+  assert.equal(first.status, 0, first.stderr);
+  const state = path.join(env.HOME, '.skills-docker-devcontainer');
+  const record = path.join(state, fs.readdirSync(state).find(name => name.endsWith('.root')));
+  const refused = () => {
+    const result = spawnSync(discover, ['--json'], { env, encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /private workspace record/);
+  };
+  fs.truncateSync(record);
+  refused();
+  fs.unlinkSync(record);
+  fs.symlinkSync(file, record);
+  refused();
 });
 
 test('launching from the clone with --dir . keeps every npx invocation outside it', t => {

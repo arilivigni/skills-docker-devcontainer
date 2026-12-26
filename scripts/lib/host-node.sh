@@ -25,27 +25,50 @@ bootstrap_workspace() {
 }
 
 host_bin() {
-  local bin="$1" workspace="$2" checkout="$3"
-  [[ $bin == /* && $bin != *:* && $bin != */node_modules/.bin &&
-    $bin/ != "${workspace%/}/"* && ( -z $checkout || $bin/ != "${checkout%/}/"* ) ]]
+  local bin="$1" root
+  shift
+  [[ $bin == /* && $bin != *:* && $bin != */node_modules/.bin ]] || return 1
+  for root in "$@"; do
+    [[ $bin/ != "${root%/}/"* ]] || return 1
+  done
 }
 
-# Use Bash builtins until both the destination and the caller's checkout are off PATH.
+# Use Bash builtins until all known exercise roots are off PATH.
 run_host_node() {
   local workspace checkout search="${PATH-}:" bin safe=
+  local state=~/.skills-docker-devcontainer record root
+  local -a excluded
   checkout=$(pwd -P)
   workspace=$(bootstrap_workspace "$1" "$checkout")
   shift
-  while [[ -n $checkout && ! -e $checkout/.git ]]; do
+  excluded=("$workspace")
+  # Git markers can add exclusions for other checkouts, never narrow a registered root.
+  while [[ -n $checkout ]]; do
+    if [[ -e $checkout/.git ]]; then excluded+=("$checkout"); fi
     checkout=${checkout%/*}
   done
+  if [[ -e $state || -L $state ]]; then
+    if [[ ! -d $state || -L $state || ! -O $state || ! -r $state || ! -x $state ]]; then
+      echo "Cannot read the private state directory: $state" >&2
+      return 1
+    fi
+    for record in "$state"/workspace-*.root; do
+      [[ -e $record || -L $record ]] || continue
+      if [[ ! -f $record || -L $record || ! -O $record ]] ||
+        ! IFS= read -r -d '' root < "$record" || [[ $root != /* ]]; then
+        echo "Cannot read the private workspace record: $record" >&2
+        return 1
+      fi
+      excluded+=("$root")
+    done
+  fi
   while [[ -n $search ]]; do
     bin=${search%%:*}
     search=${search#*:}
-    host_bin "$bin" "$workspace" "$checkout" || continue
+    host_bin "$bin" "${excluded[@]}" || continue
     [[ -d $bin && -x $bin ]] || continue
     bin=$(cd -P -- "$bin" && pwd -P)
-    host_bin "$bin" "$workspace" "$checkout" || continue
+    host_bin "$bin" "${excluded[@]}" || continue
     safe=${safe:+$safe:}$bin
   done
   export PATH=$safe
