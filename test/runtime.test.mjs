@@ -73,9 +73,11 @@ test('Git exclusions cannot be redirected through the file or its parent directo
 });
 
 test('workspace reuse checks repository identity rather than trusting an arbitrary directory', async t => {
-  const { dir } = workspace(t);
+  const { dir, git } = workspace(t);
   assert.equal(await fetchWorkspace({ slug: 'not-trusted/fixture' }, dir, false), fs.realpathSync(dir));
   await assert.rejects(fetchWorkspace({ slug: 'skills/other' }, dir, false), /origin does not match/);
+  git(['remote', 'set-url', 'origin', 'not-trusted/fixture']);
+  await assert.rejects(fetchWorkspace({ slug: 'not-trusted/fixture' }, dir, false), /origin does not match/);
   fs.renameSync(path.join(dir, '.git'), path.join(dir, 'metadata'));
   fs.symlinkSync('metadata', path.join(dir, '.git'), 'dir');
   await assert.rejects(fetchWorkspace({ slug: 'not-trusted/fixture' }, dir, false), /standalone clone/);
@@ -138,6 +140,51 @@ function restrictedLauncher(t, { shell = false, inClone = false } = {}) {
   const lastOverride = () => JSON.parse(fs.readFileSync(path.join(home, 'last-override'), 'utf8'));
   return { dir, file, run, stateFiles, stub, env, lastOverride };
 }
+
+test('discovery, inspection, cloning and account lookups stay on github.com with an enterprise default', t => {
+  const { dir, env, stub } = restrictedLauncher(t);
+  env.GH_HOST = 'enterprise.example';
+  env.GH_REPO = 'enterprise.example/not-trusted/fixture';
+  env.FIXTURE = dir;
+  stub('gh', `printf '%s|%s|%s\\n' "$GH_HOST" "$GH_REPO" "$*" >> "$HOME/gh-calls"
+    case "$1 $2" in
+      'search repos') echo '[]' ;;
+      'auth status') exit 0 ;;
+      'api user') echo learner ;;
+      'api repos/'*) echo '{"tree":[]}' ;;
+      'repo clone') mv "$FIXTURE" "$4" ;;
+      'auth token') echo fixture-only ;;
+      *) exit 1 ;;
+    esac`);
+  const input = 'https://github.com/not-trusted/fixture';
+  const destination = path.join(env.HOME, 'clone');
+  for (const args of [[path.join(path.dirname(launch), 'list-exercises.sh'), '--json'],
+    [launch, input, '--dry-run', '--ref', 'main'],
+    [launch, input, '--dir', destination, '--trust', '--forward-token', '--no-shell']]) {
+    const result = spawnSync('/bin/bash', args, { env, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+  }
+  const calls = fs.readFileSync(path.join(env.HOME, 'gh-calls'), 'utf8').trim().split('\n');
+  assert.ok(calls.every(call => call.startsWith('github.com||')));
+  assert.ok(calls.some(call => call.includes('search repos ')));
+  assert.ok(calls.some(call => call.includes('repo clone github.com/not-trusted/fixture ')));
+  for (const action of ['auth status', 'api repos/', 'api user', 'auth token']) {
+    assert.ok(calls.some(call => call.includes(action) && call.includes('--hostname github.com')), action);
+  }
+});
+
+test('a new clone with a different GitHub host is refused before running its configuration', t => {
+  const { dir, env, stub } = restrictedLauncher(t);
+  env.FIXTURE = dir;
+  stub('gh', `if [ "$1 $2" = 'repo clone' ]; then
+    mv "$FIXTURE" "$4" && git -C "$4" remote set-url origin https://enterprise.example/not-trusted/fixture.git
+  fi`);
+  const result = spawnSync('/bin/bash', [launch, 'not-trusted/fixture', '--dir', path.join(env.HOME, 'clone'), '--trust', '--no-shell'],
+    { env, encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /github\.com|origin does not match/);
+  assert.equal(fs.existsSync(path.join(env.HOME, 'last-override')), false);
+});
 
 test('launching from the clone with --dir . keeps every npx invocation outside it', t => {
   const { dir, env, run, stub } = restrictedLauncher(t, { shell: true, inClone: true });
@@ -407,12 +454,15 @@ assert.deepEqual(process.argv.slice(2), ['compose',
   '-f', path.join(__dirname, '.devcontainer', 'compose.dev.yml'),
   '-f', path.join(__dirname, 'fallback.yml'), 'config', '--format', 'json']);
 assert.equal(process.env.GH_TOKEN, undefined);
+assert.equal(process.env.GH_ENTERPRISE_TOKEN, undefined);
+assert.equal(process.env.GITHUB_ENTERPRISE_TOKEN, undefined);
 console.log(JSON.stringify({services:{app:{ports:[{target:3000,published:'8080',host_ip:'192.0.2.10'}]}}}));
 `, { mode: 0o755 });
   const config = { dockerComposeFile: ['${localWorkspaceFolder}/${localEnv:SHARED}/base.yml',
     'compose.${env:PROFILE:default}.yml', '../${env:GH_TOKEN:fallback}.yml'], service: 'app', forwardPorts: [3000] };
   const ports = composePublications(config, path.dirname(fs.realpathSync(file)), fs.realpathSync(dir), { dockerPath: engine,
-    env: { PATH: process.env.PATH, SHARED: 'shared files', PROFILE: 'dev', GH_TOKEN: 'not-for-the-cli' } });
+    env: { PATH: process.env.PATH, SHARED: 'shared files', PROFILE: 'dev', GH_TOKEN: 'not-for-the-cli',
+      GH_ENTERPRISE_TOKEN: 'fixture-only', GITHUB_ENTERPRISE_TOKEN: 'fixture-only' } });
   assert.deepEqual(ports, [{ service: 'app', container: 3000, host: 8080, address: '192.0.2.10' }]);
 });
 

@@ -7,7 +7,7 @@ import { parseArgs, resolveInput, workspacePath } from './resolver.mjs';
 import { parseJSONC, mergePatch } from './jsonc.mjs';
 import { trustedOwners, trustDecision, applyPolicy, summary } from './policy.mjs';
 import { adaptConfig } from './adapter.mjs';
-import { command, authenticatedGh, remoteConfig, fetchWorkspace, verifyWorkspaceOrigin, localConfig,
+import { command, githubCLI, authenticatedGh, remoteConfig, fetchWorkspace, verifyWorkspaceOrigin, localConfig,
   readLauncherFile, writeLauncherFile, engineSettings, cliSettings, managedContainers, writeAdapters, withCLIOverride, runCLI,
   statePath, composeProject, composePublications, inspectMetadata } from './runtime.mjs';
 
@@ -110,7 +110,7 @@ async function main() {
     // Free our own published ports before availability checks. Never touch other containers.
     command(engine.dockerPath, ['rm', '-f', ...existing], engine);
   }
-  const user = useGh ? command('gh', ['api', 'user', '--jq', '.login']) : undefined;
+  const user = useGh ? githubCLI(['api', 'user', '--jq', '.login']) : undefined;
   const composePorts = composePublications(checked.config, path.dirname(source.absolute), workspace, engine);
   const fingerprint = createHash('sha256').update(JSON.stringify({ config: checked.config, source: source.relative, repository, user, composePorts,
     trusted: policy.trusted, forwardToken: policy.forwardToken })).digest('hex');
@@ -130,7 +130,7 @@ async function main() {
   const state = { fingerprint, cachedHosts: adapted.ports.map(port => port.host) };
   writeLauncherFile(stateRoot, stateFile, JSON.stringify(state, null, 2) + '\n');
   let token;
-  if (policy.forwardToken) token = process.env.GH_TOKEN || (useGh ? command('gh', ['auth', 'token']) : undefined);
+  if (policy.forwardToken) token = process.env.GH_TOKEN || (useGh ? githubCLI(['auth', 'token']) : undefined);
   if (policy.forwardToken && !token) console.warn('WARNING: no GH_TOKEN/gh credential available; token will not be forwarded.');
   await withCLIOverride(policyContext, local, adapted.config, async (override, context) => {
     const common = ['--workspace-folder', workspace, '--config', source.absolute, '--override-config', override,

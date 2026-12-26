@@ -1,4 +1,4 @@
-import { command, github, remoteTree } from './runtime.mjs';
+import { githubCLI, github, remoteTree } from './runtime.mjs';
 import { resolveInput, selectConfig, configChoices } from './resolver.mjs';
 import { parseJSONC } from './jsonc.mjs';
 
@@ -11,7 +11,7 @@ async function main() {
     console.log('Usage: scripts/list-exercises.sh [--devcontainer] [--json]\n--devcontainer inspects GitHub configs; --json emits a CI matrix.');
     return;
   }
-  const repos = JSON.parse(command('gh', ['search', 'repos', '--topic', 'skills-course', '--owner', 'skills',
+  const repos = JSON.parse(githubCLI(['search', 'repos', '--topic', 'skills-course', '--owner', 'skills',
     '--limit', '1000', '--json', 'name,description'])).sort((a, b) => a.name.localeCompare(b.name));
   const entries = [];
   for (const repo of repos) {

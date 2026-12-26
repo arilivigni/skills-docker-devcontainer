@@ -67,11 +67,13 @@ query strings, percent-encoded refs and non-GitHub hosts are not supported.
 | `--down` | Stop/remove this workspace's managed containers, including Compose sidecars |
 | `-h`, `--help` | Show help |
 
-Clones are shallow and use authenticated `gh repo clone` when available,
-otherwise HTTPS `git clone`. SSH input is normalized to the same GitHub identity.
+Discovery, API requests, cloning and account lookups target **github.com**,
+even when `GH_HOST` points to an enterprise server. Clones are shallow and
+use authenticated `gh repo clone` when available, otherwise HTTPS `git clone`.
+The launcher checks the github.com origin of both new and reused clones.
 New clones check out an explicit ref detached. Existing workspaces are **not
-reset or silently updated**. The launcher checks the origin, then compares
-`HEAD` with the requested ref through the GitHub API instead of fetching via
+reset or silently updated**. The launcher compares `HEAD` with the requested
+ref through the GitHub API instead of fetching via
 the workspace's Git settings. A different commit needs another `--dir`. Use
 a standalone clone with its own `.git` directory, not a linked Git worktree.
 
@@ -134,8 +136,9 @@ the clone's npm configuration and local CLI package are not used. Trusted
 launches use the launcher's own checkout. Restricted launches use the private
 state directory and exclude workspace directories from the CLI's `PATH`.
 
-For trusted owners, an existing `GH_TOKEN` or the credential from `gh auth token`
-is passed using the CLI's `--remote-env`. For other owners this happens only with
+For trusted owners, the launcher passes an existing `GH_TOKEN` or the credential
+from `gh auth token --hostname github.com` using the CLI's `--remote-env`.
+For other owners this happens only with
 `--forward-token`, separately from execution consent. No token is written into
 the generated config. Lifecycle commands can read and exfiltrate a forwarded
 token; use the least-privileged credential possible.

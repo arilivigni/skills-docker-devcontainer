@@ -21,12 +21,20 @@ export function command(executable, args, { env = process.env, cwd, optional = f
   return result.stdout.trim();
 }
 
+export function githubCLI(args, { optional = false } = {}) {
+  // Search uses GH_HOST, while auth status checks every host unless explicitly scoped.
+  const env = { ...process.env, GH_HOST: 'github.com' };
+  delete env.GH_REPO;
+  const host = args[0] === 'api' || args[0] === 'auth' ? ['--hostname', env.GH_HOST] : [];
+  return command('gh', [...args, ...host], { env, optional });
+}
+
 export function authenticatedGh() {
-  return command('gh', ['auth', 'status'], { optional: true }) !== undefined;
+  return githubCLI(['auth', 'status'], { optional: true }) !== undefined;
 }
 
 export async function github(endpoint, useGh) {
-  if (useGh) return JSON.parse(command('gh', ['api', endpoint]));
+  if (useGh) return JSON.parse(githubCLI(['api', endpoint]));
   const response = await fetch(`https://api.github.com/${endpoint}`, {
     headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'skills-docker-devcontainer' },
     signal: AbortSignal.timeout(30000),
@@ -70,23 +78,25 @@ function readWorkspaceGit(workspace, args) {
 export function verifyWorkspaceOrigin(workspace, slug) {
   gitDirectory(workspace);
   const origin = readWorkspaceGit(workspace, ['remote', 'get-url', 'origin']);
-  if (resolveInput(origin).slug.toLowerCase() !== slug.toLowerCase()) {
-    throw new Error('Workspace origin does not match the requested repository. Choose a different --dir.');
+  if ((!origin.startsWith('https://') && !origin.startsWith('git@')) ||
+      resolveInput(origin).slug.toLowerCase() !== slug.toLowerCase()) {
+    throw new Error('Workspace origin does not match the requested github.com repository. Choose a different --dir.');
   }
 }
 
 export async function fetchWorkspace(repository, workspace, useGh) {
-  if (!fs.existsSync(workspace)) {
+  const existing = fs.existsSync(workspace);
+  if (!existing) {
     fs.mkdirSync(path.dirname(workspace), { recursive: true });
-    if (useGh) command('gh', ['repo', 'clone', repository.slug, workspace, '--', '--depth', '1']);
+    if (useGh) githubCLI(['repo', 'clone', `github.com/${repository.slug}`, workspace, '--', '--depth', '1']);
     else command('git', ['clone', '--depth', '1', `https://github.com/${repository.slug}.git`, workspace]);
-    if (repository.ref) {
+  }
+  verifyWorkspaceOrigin(workspace, repository.slug);
+  if (repository.ref) {
+    if (!existing) {
       command('git', ['-C', workspace, 'fetch', '--depth', '1', 'origin', repository.ref]);
       command('git', ['-C', workspace, 'checkout', '--detach', 'FETCH_HEAD']);
-    }
-  } else {
-    verifyWorkspaceOrigin(workspace, repository.slug);
-    if (repository.ref) {
+    } else {
       const head = readWorkspaceGit(workspace, ['rev-parse', '--verify', 'HEAD']);
       const requested = await github(`repos/${repository.slug}/commits/${encodeURIComponent(repository.ref)}`, useGh);
       if (head !== requested.sha) throw new Error('Existing workspace is at a different ref; use a new --dir. No files were changed.');
@@ -218,6 +228,8 @@ function cliEnvironment(env, trusted) {
   }
   delete safe.GH_TOKEN;
   delete safe.GITHUB_TOKEN;
+  delete safe.GH_ENTERPRISE_TOKEN;
+  delete safe.GITHUB_ENTERPRISE_TOKEN;
   safe.npm_config_loglevel = 'error';
   return safe;
 }
