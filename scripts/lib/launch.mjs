@@ -121,10 +121,12 @@ async function main() {
   }
   const user = useGh ? githubCLI(['api', 'user', '--jq', '.login']) : undefined;
   const composePorts = composePublications(launchConfig, policyContext.configDir, workspace, engine);
-  // The requested ref selects or verifies the checkout; its spelling doesn't affect the adapter.
-  const { owner, repo, slug } = repository;
+  // Match the container labels, not the casing or ref spelling used to select this checkout.
+  const slug = repository.slug.toLowerCase();
+  const [owner, repo] = slug.split('/');
+  const identity = { owner, repo, slug };
   const fingerprint = createHash('sha256').update(JSON.stringify({
-    config: launchConfig, source: source.relative, repository: { owner, repo, slug }, user, composePorts,
+    config: launchConfig, source: source.relative, repository: identity, user, composePorts,
     trusted: policy.trusted, forwardToken: policy.forwardToken,
   })).digest('hex');
   let cachedHosts;
@@ -137,7 +139,7 @@ async function main() {
     cachedHosts = previous.cachedHosts;
   }
   // Never load executable configuration from cached state.
-  const adapted = await adaptConfig(launchConfig, { repository, user, composePorts, cachedHosts });
+  const adapted = await adaptConfig(launchConfig, { repository: identity, user, composePorts, cachedHosts });
   for (const warning of adapted.warnings) console.warn(`WARNING: ${warning}`);
   const local = policy.trusted ? writeAdapters(workspace, source.absolute, adapted) : undefined;
   const state = { fingerprint, cachedHosts: adapted.ports.map(port => port.host) };
@@ -150,7 +152,7 @@ async function main() {
     const configArgs = context.featureLock ? ['--config', override] : ['--config', source.absolute, '--override-config', override];
     const common = ['--workspace-folder', workspace, ...configArgs,
       '--docker-path', engine.dockerPath, '--id-label', `skills.launcher.workspace=${workspace}`,
-      '--id-label', `skills.launcher.repository=${repository.slug.toLowerCase()}`];
+      '--id-label', `skills.launcher.repository=${slug}`];
     if (!policy.trusted) {
       common.push('--mount-workspace-git-root=false');
       inspectMetadata(adapted.config, common, cli, context, repository, policy);

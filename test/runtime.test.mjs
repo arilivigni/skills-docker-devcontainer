@@ -893,6 +893,17 @@ test('a branch, its commit SHA and the same checkout without a ref share one con
   assert.match(run('desktop', 'existing', '--ref', sha).stderr, /--rebuild/);
 });
 
+test('changing only the GitHub slug casing preserves the container environment and ports', t => {
+  const { dir, env, run, lastOverride } = restrictedLauncher(t);
+  const first = spawnSync(launch, ['Not-Trusted/Fixture', '--dir', dir, '--trust', '--no-shell'],
+    { env: { ...env, TEST_CONTEXT: 'desktop' }, encoding: 'utf8' });
+  assert.equal(first.status, 0, first.stderr);
+  const expected = lastOverride();
+  const reused = run('desktop', 'existing');
+  assert.equal(reused.status, 0, reused.stderr);
+  assert.deepEqual(lastOverride(), expected);
+});
+
 test('restricted reuse isolates all CLI reads from changes to the adjacent adapter', t => {
   const { dir, file, run, lastOverride, env } = restrictedLauncher(t, { shell: true });
   const first = run('desktop');

@@ -286,6 +286,8 @@ existing container's cache is missing, outdated or incompatible.
 
 Container environment parity adds `GITHUB_REPOSITORY`, `GITHUB_SERVER_URL`,
 `RepositoryName`, and `GITHUB_USER` when authenticated `gh` supplies it.
+The repository variables and cache use lowercase GitHub names, so changing
+only the owner or repository casing for the same workspace reuses the container.
 The launcher never sets `CODESPACES` or `CODESPACE_NAME`. Existing guards such as
 `if [ -n "${CODESPACE_NAME:-}" ]` therefore keep Codespaces-only commands out of
 the local path.
