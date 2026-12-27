@@ -32,7 +32,16 @@ export function withinWorkspace(source, workspace) {
   return true;
 }
 
+function checkWorkspaceBind({ type, source }, workspace) {
+  // A container on another engine can replace any descendant between validation and mounting.
+  if (type !== 'bind' || typeof source !== 'string' || (source !== workspace && source !== '${localWorkspaceFolder}')) {
+    throw new Error('Untrusted configs may bind-mount only the workspace root, not subdirectories or external paths.');
+  }
+}
+
 function checkedMount(mount, workspace) {
+  // Every permitted source expands to this exact path. Explicit mounts are passed as unquoted CSV.
+  if (workspace.includes(',')) throw new Error('Restricted explicit mounts require a workspace without commas. Choose another --dir.');
   const asString = typeof mount === 'string';
   if (!asString && (!mount || typeof mount !== 'object' || Array.isArray(mount))) throw new Error('Invalid mount.');
   const entries = asString ? mount.split(',').map(field => {
@@ -51,17 +60,13 @@ function checkedMount(mount, workspace) {
     if (Object.hasOwn(fields, key)) throw new Error(`Duplicate mount field: ${key}.`);
     fields[key] = key === 'type' && typeof value === 'string' ? value.toLowerCase() : value;
   }
-  // A container on another engine can replace any descendant between validation and mounting.
-  if (fields.type !== 'bind' || typeof fields.source !== 'string' ||
-      (fields.source !== workspace && fields.source !== '${localWorkspaceFolder}')) {
-    throw new Error('Untrusted configs may bind-mount only the workspace root, not subdirectories or external paths.');
-  }
+  checkWorkspaceBind(fields, workspace);
   return asString ? Object.entries(fields).map(([key, value]) => value === true ? key : `${key}=${value}`).join(',') : fields;
 }
 
 function checkVolume(value, workspace) {
   const [source, target, mode, ...extra] = value.split(':');
-  checkedMount({ type: 'bind', source }, workspace);
+  checkWorkspaceBind({ type: 'bind', source }, workspace);
   // Substitution must not introduce a new source, destination or option field.
   const destination = target?.replaceAll('${localWorkspaceFolder}', () => workspace)
     .replaceAll('${localWorkspaceFolderBasename}', () => path.basename(workspace));
@@ -114,6 +119,10 @@ export function applyPolicy(config, { trusted, workspace, configDir = workspace,
     }
   }
   if (!trusted) {
+    // The CLI quotes comma-containing paths for its implicit bind, but does not escape embedded quotes or line breaks.
+    if (/["\r\n]/.test(workspace)) {
+      throw new Error('Restricted mounts require a workspace without double quotes or line breaks. Choose another --dir.');
+    }
     if (/\$\{(?:localEnv|env):/.test(JSON.stringify(result))) {
       throw new Error('Untrusted configs cannot interpolate host environment variables (${localEnv:...} or ${env:...}).');
     }

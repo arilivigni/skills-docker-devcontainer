@@ -65,6 +65,26 @@ test('restricted mounts use a single canonical source across aliases and casing'
   ]) assert.throws(() => applyPolicy(input, context), /mount/i);
 });
 
+test('workspace substitution cannot introduce CSV fields into restricted mounts', () => {
+  const source = '${localWorkspaceFolder}';
+  const target = '/work/${localWorkspaceFolderBasename}';
+  const mount = `type=bind,source=${source},target=${target}`;
+  for (const separator of [',', '"', '\r', '\n']) {
+    const workspace = `/tmp/one${separator}two/checkout`;
+    for (const config of [{ runArgs: ['--mount', mount] }, { runArgs: [`--mount=${mount}`] },
+      { workspaceMount: mount }, { mounts: [mount] }, { mounts: [{ type: 'bind', source, target }] }]) {
+      assert.throws(() => applyPolicy(config, { ...context, workspace }), /mount.*--dir/i);
+      assert.deepEqual(applyPolicy(config, { trusted: true, workspace }).config, config);
+    }
+  }
+  const implicit = { image: 'example.invalid/base' };
+  const comma = { ...context, workspace: '/tmp/one,two' };
+  assert.doesNotThrow(() => applyPolicy(implicit, comma));
+  assert.doesNotThrow(() => applyPolicy({ runArgs: ['-v', `${source}:/work`] }, comma));
+  assert.throws(() => applyPolicy(implicit, { ...context, workspace: '/tmp/one",two' }), /mount.*--dir/i);
+  assert.doesNotThrow(() => applyPolicy({ workspaceMount: mount }, { ...context, workspace: '/tmp/one two' }));
+});
+
 test('restricted volumes check the destination and all options in split and inline arguments', () => {
   const bind = '${localWorkspaceFolder}:/data';
   for (const flag of ['-v', '--volume']) {

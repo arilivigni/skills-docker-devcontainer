@@ -134,7 +134,10 @@ fails closed. Even with `--trust`:
 - Bind mounts may use only the workspace root (`${localWorkspaceFolder}` or
   its exact absolute path). Use subdirectories through that root mount. A
   running container could replace a separate subdirectory source with a
-  symlink before another engine mounts it.
+  symlink before another engine mounts it. Workspace paths cannot contain
+  double quotes or line breaks. For explicit `workspaceMount`, `mounts` or `--mount`
+  fields, choose a `--dir` without commas too: the CLI substitutes the path
+  into a comma-separated list without quoting it.
 - `-v` and `--volume` require an absolute container path. Optional modes are
   `ro` or `rw` and, for Docker, `consistent`, `cached` or `delegated`. Podman
   overlay options are blocked because they can name other host directories.
