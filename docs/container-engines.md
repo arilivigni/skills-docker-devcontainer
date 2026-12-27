@@ -308,6 +308,8 @@ These alternatives were **not run on the validation Mac**:
 `--engine docker` honors the Docker CLI's normal host and context selection.
 `--engine colima` clears `DOCKER_CONTEXT` in child processes so only the
 selected socket is passed to preflight, launch, rebuild and cleanup commands.
+With an explicit `DOCKER_HOST`, it checks `docker info` on that endpoint
+instead of requiring `colima status` to succeed for the default profile.
 Neither mode changes your global context. Colima and Rancher Desktop are open-source
 alternatives; Docker Desktop and OrbStack have the separate licensing conditions
 described above.

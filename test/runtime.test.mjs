@@ -757,14 +757,24 @@ test('Colima preflight and cleanup use the selected socket without an inherited 
   stub('colima', record);
   stub('docker', `${record}\nif [ "$1" = ps ]; then echo fixture; fi`);
   for (const host of [undefined, 'unix:///custom/colima.sock']) {
-    if (host) env.DOCKER_HOST = host;
+    if (host) {
+      env.DOCKER_HOST = host;
+      stub('colima', `${record}\nexit 1`); // The default profile is stopped.
+    }
     const socket = host || `unix://${env.HOME}/.colima/default/docker.sock`;
     fs.writeFileSync(log, '');
     const result = run('desktop', '', '--engine', 'colima', '--down');
     assert.equal(result.status, 0, result.stderr);
+    const preflight = host ? ['info'] : ['status', 'info'];
     assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'),
-      ['status', 'info', 'ps', 'ps', 'rm'].map(action => `${action}||${socket}`));
+      [...preflight, 'ps', 'ps', 'rm'].map(action => `${action}||${socket}`));
   }
+  stub('docker', `${record}\nexit 1`);
+  fs.writeFileSync(log, '');
+  const stopped = run('desktop', '', '--engine', 'colima', '--down');
+  assert.equal(stopped.status, 1);
+  assert.match(stopped.stderr, /DOCKER_HOST/);
+  assert.equal(fs.readFileSync(log, 'utf8').trim(), `info||${env.DOCKER_HOST}`);
 });
 
 test('reuse regenerates the restricted adapter and keeps allocations separate by Docker context', t => {

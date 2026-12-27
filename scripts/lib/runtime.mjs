@@ -135,14 +135,16 @@ export function engineSettings(engine, env = process.env) {
   try {
     if (engine === 'colima') {
       delete childEnv.DOCKER_CONTEXT;
-      if (!childEnv.DOCKER_HOST) childEnv.DOCKER_HOST = `unix://${path.join(os.homedir(), '.colima/default/docker.sock')}`;
-      command('colima', ['status'], { env: childEnv });
+      if (!childEnv.DOCKER_HOST) {
+        childEnv.DOCKER_HOST = `unix://${path.join(os.homedir(), '.colima/default/docker.sock')}`;
+        command('colima', ['status'], { env: childEnv });
+      }
     }
     command(dockerPath, ['info'], { env: childEnv });
   } catch (error) {
     const hint = engine === 'podman'
       ? 'On macOS/Windows run `podman machine start` (initialize once with `podman machine init` if needed); on Linux check `podman info`.'
-      : engine === 'colima' ? 'Run `colima start` and check DOCKER_HOST.'
+      : engine === 'colima' ? 'Start the selected Colima profile (`colima start` for the default) and check DOCKER_HOST.'
         : 'Open Docker Desktop (`open -a Docker` on macOS), or start Docker Engine on Linux.';
     throw new Error(`${error.message}\n${hint}\nSetup: docs/container-engines.md`);
   }
