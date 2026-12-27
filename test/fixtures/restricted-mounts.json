@@ -1,0 +1,14 @@
+{
+  "image": "mcr.microsoft.com/devcontainers/base:jammy",
+  "workspaceFolder": "/workspace",
+  "workspaceMount": "type=bind,source=${localWorkspaceFolder},target=/workspace",
+  "mounts": ["type=bind,source=${localWorkspaceFolder},target=/snapshot,readonly"],
+  "runArgs": ["-v", "${localWorkspaceFolder}:/volume:ro"],
+  "remoteEnv": { "CHECK_NAME": "${localWorkspaceFolderBasename}" },
+  "initializeCommand": ["/usr/bin/false"],
+  "postCreateCommand": {
+    "environment": ["sh", "-ec", "test \"$(id -un)\" = vscode; test -z \"$GH_TOKEN\"; test \"$CHECK_NAME\" = 'mount fixture'"],
+    "mount": ["cmp", ".devcontainer.json", "/snapshot/.devcontainer.json"],
+    "volume": ["cmp", ".devcontainer.json", "/volume/.devcontainer.json"]
+  }
+}

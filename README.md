@@ -352,8 +352,19 @@ serving both a Feature tag and its dependency's tag after inspection. With
 the private frozen lockfile, `up` fetched both manifests by digest, installed
 both Features and ran the lifecycle hook as `vscode`. A second launch reused
 the same container. No lockfile was written to the clone.
-See CLI 0.92.0's [metadata inspection](https://github.com/devcontainers/cli/blob/38106be70f3ae96eb8632ef2f0568e927b454d19/src/spec-node/devContainersSpecCLI.ts#L1189-L1198)
-and [startup merge](https://github.com/devcontainers/cli/blob/38106be70f3ae96eb8632ef2f0568e927b454d19/src/spec-node/singleContainer.ts#L29-L40).
+See CLI 0.92.0's [metadata inspection](https://github.com/devcontainers/cli/blob/38106be70f3ae96eb8632ef2f0568e927b454d19/src/spec-node/devContainersSpecCLI.ts#L1189-L1198),
+[startup merge](https://github.com/devcontainers/cli/blob/38106be70f3ae96eb8632ef2f0568e927b454d19/src/spec-node/singleContainer.ts#L29-L40),
+[frozen lockfile comparison](https://github.com/devcontainers/cli/blob/38106be70f3ae96eb8632ef2f0568e927b454d19/src/spec-configuration/lockfile.ts#L62-L81)
+and [OCI digest verification](https://github.com/devcontainers/cli/blob/38106be70f3ae96eb8632ef2f0568e927b454d19/src/spec-configuration/containerCollectionsOCI.ts#L310-L356).
+
+**Restricted mount check (2026-12-27):** On the same Docker and CLI versions,
+`docker inspect` showed exactly three binds from the same workspace path with
+a space in its name: `/workspace` read-write, `/snapshot` and `/volume`
+read-only. The [repeatable mount check](docs/container-engines.md#restricted-mount-check)
+passed both on its own and with the two loopback Features above. Each tag was
+served just once; startup fetched both manifests by digest. The same fixture
+also passed through `--engine colima` with `DOCKER_HOST` pointing to Docker
+Desktop. This checks endpoint selection, **not** a Colima VM.
 
 Also verified: non-`skills` API inspection and non-interactive refusal using
 `microsoft/vscode-remote-try-node`; Compose environment, sidecar ports, existing

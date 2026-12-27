@@ -329,6 +329,41 @@ Run these separately for each engine, using a separate `--dir` if comparing them
    are gone, while your workspace remains. Record the ref, architecture, engine,
    overrides and any failures instead of transferring a Docker result to Podman.
 
+### Restricted mount check
+
+To check a real engine without running an upstream exercise, review the
+[local fixture](../test/fixtures/restricted-mounts.json), then run this in
+Bash from the launcher checkout. The origin is a label for a disposable Git
+repository; nothing is cloned. Consent at the prompt only after reviewing
+the summary. Leave token forwarding off.
+
+```bash
+(
+set -eu
+trial=$(mktemp -d "$HOME/skills-check.XXXXXXXX")
+echo "Disposable directory: $trial"
+dir="$(cd "$trial" && pwd -P)/mount fixture"
+git init -q "$dir"
+git -C "$dir" remote add origin https://github.com/not-trusted/fixture.git
+cp test/fixtures/restricted-mounts.json "$dir/.devcontainer.json"
+git -C "$dir" add .devcontainer.json
+args=(not-trusted/fixture --dir "$dir" --engine docker)
+trap 'scripts/launch.sh "${args[@]}" --down' EXIT
+scripts/launch.sh "${args[@]}" --no-shell
+id=$(docker ps -q --filter "label=skills.launcher.workspace=$dir")
+docker inspect --format '{{json .Mounts}}' "$id"
+)
+```
+
+The initializer would fail if run on the host. The container hook checks the
+image's `vscode` user, workspace name substitution, absence of `GH_TOKEN` and
+identical content at all three paths. Check that the engine reports only
+the workspace as a bind source, with `/workspace` writable and `/snapshot`
+and `/volume` read-only. Remove the disposable directory after inspection.
+For Podman, replace `docker` in all three commands with `podman`. For Colima,
+select `--engine colima` and run `docker ps` and `docker inspect` against
+that same profile's socket, not a different Docker context.
+
 ## Troubleshooting and verification boundaries
 
 | Symptom | Next step |
