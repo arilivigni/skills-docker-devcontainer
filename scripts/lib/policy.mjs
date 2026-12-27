@@ -5,6 +5,12 @@ import { validOwner } from './resolver.mjs';
 export const lifecycleKeys = ['initializeCommand', 'onCreateCommand', 'updateContentCommand',
   'postCreateCommand', 'postStartCommand', 'postAttachCommand'];
 
+function terminalJSON(value) {
+  // JSON escapes ASCII controls, but not C1 controls, Unicode line breaks or bidi controls.
+  return JSON.stringify(value)?.replace(/[\x7f-\x9f\u2028\u2029\p{Bidi_Control}]/gu,
+    char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
 export function trustedOwners(value = 'skills') {
   const owners = value.split(/[,\s]+/).filter(Boolean);
   if (owners.some(owner => !validOwner(owner))) throw new Error('SKILLS_TRUSTED_OWNERS must contain comma-separated GitHub owners.');
@@ -100,7 +106,7 @@ function checkRunArgs(args, workspace) {
     } else if (values.has(flag)) {
       if (!(inline ?? args[++i])) throw new Error(`${flag} needs a value.`);
     } else {
-      throw new Error(`Unsafe or unreviewed runArg for an untrusted owner: ${JSON.stringify(args[i])}.`);
+      throw new Error(`Unsafe or unreviewed runArg for an untrusted owner: ${terminalJSON(args[i])}.`);
     }
   }
 }
@@ -109,7 +115,7 @@ export function applyPolicy(config, { trusted, workspace, configDir = workspace,
   const result = structuredClone(config);
   const warnings = [];
   const privilegedFeatures = Object.keys(config.features || {}).filter(feature =>
-    /(?:docker-in-docker|docker-outside-of-docker|podman-in-podman)(?::|\/|$)/i.test(feature));
+    /(?:docker-in-docker|docker-outside-of-docker|podman-in-podman)(?::|\/|$)/i.test(feature)).map(terminalJSON);
   if (privilegedFeatures.length) warnings.push(`Privileged/socket-access Features: ${privilegedFeatures.join(', ')}`);
   if (Object.hasOwn(result, 'initializeCommand')) {
     if (trusted) warnings.push('initializeCommand runs ON THE HOST with your user privileges.');
@@ -162,22 +168,22 @@ export function summary(config, repository, policy) {
     `What will run: ${repository.slug}${repository.ref ? ` @ ${repository.ref}` : ''}`,
     `Owner policy: ${policy.trusted ? 'trusted' : 'untrusted (restricted, explicit consent required)'}`,
     `GH_TOKEN: ${policy.forwardToken ? 'forward only if available' : 'not forwarded'}`,
-    `Image: ${JSON.stringify(config.image || null)}`,
-    `Dockerfile/build: ${JSON.stringify(config.build || config.dockerFile || null)}`,
-    `Compose: ${JSON.stringify(config.dockerComposeFile || null)}; service: ${JSON.stringify(config.service || null)}`,
-    `Mounts: ${JSON.stringify(config.mounts || [])}`,
-    `Workspace mount: ${JSON.stringify(config.workspaceMount || 'workspace only (CLI default)')}`,
-    `runArgs: ${JSON.stringify(config.runArgs || [])}`,
-    `Ports: forwardPorts=${JSON.stringify(config.forwardPorts || [])}, appPort=${JSON.stringify(config.appPort || [])}`,
-    `Privileges: privileged=${Boolean(config.privileged)}, capAdd=${JSON.stringify(config.capAdd || [])}, securityOpt=${JSON.stringify(config.securityOpt || [])}`,
+    `Image: ${terminalJSON(config.image || null)}`,
+    `Dockerfile/build: ${terminalJSON(config.build || config.dockerFile || null)}`,
+    `Compose: ${terminalJSON(config.dockerComposeFile || null)}; service: ${terminalJSON(config.service || null)}`,
+    `Mounts: ${terminalJSON(config.mounts || [])}`,
+    `Workspace mount: ${terminalJSON(config.workspaceMount || 'workspace only (CLI default)')}`,
+    `runArgs: ${terminalJSON(config.runArgs || [])}`,
+    `Ports: forwardPorts=${terminalJSON(config.forwardPorts || [])}, appPort=${terminalJSON(config.appPort || [])}`,
+    `Privileges: privileged=${Boolean(config.privileged)}, capAdd=${terminalJSON(config.capAdd || [])}, securityOpt=${terminalJSON(config.securityOpt || [])}`,
     'Features (install scripts execute during the build):',
   ];
   for (const [feature, options] of Object.entries(config.features || {})) {
     const registry = feature.startsWith('./') ? 'local workspace' : feature.split('/')[0];
-    lines.push(`  ${JSON.stringify(feature)} [registry: ${JSON.stringify(registry)}] ${JSON.stringify(options)}`);
+    lines.push(`  ${terminalJSON(feature)} [registry: ${terminalJSON(registry)}] ${terminalJSON(options)}`);
   }
   for (const key of lifecycleKeys) if (config[key] !== undefined || config[`${key}s`] !== undefined) {
-    lines.push(`${key}${key === 'initializeCommand' ? ' [HOST]' : ''}: ${JSON.stringify(config[key] ?? config[`${key}s`])}`);
+    lines.push(`${key}${key === 'initializeCommand' ? ' [HOST]' : ''}: ${terminalJSON(config[key] ?? config[`${key}s`])}`);
   }
   lines.push('Images, Dockerfiles, Features and lifecycle scripts are executable code, not a sandbox.');
   return lines.join('\n');

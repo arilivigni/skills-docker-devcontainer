@@ -104,6 +104,8 @@ workspaces yourself only after saving your work. Do not run a global Docker prun
 
 Every launch prints the image/build/Compose inputs, Feature registries,
 lifecycle commands, mounts, run arguments, ports and privileged requirements.
+The execution summary and Feature privilege diagnostics show control
+characters as escapes without changing the underlying configuration.
 **These are executable programs, not a security sandbox.** Review the repository,
 Dockerfiles, images, Features and scripts before consenting.
 

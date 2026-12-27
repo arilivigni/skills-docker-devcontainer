@@ -135,6 +135,23 @@ test('summary includes every execution surface and escapes control characters', 
   assert.ok(!output.includes('\u001b'));
 });
 
+test('Feature IDs are quoted in the summary, privilege warning and refusal before consent', () => {
+  const id = 'example\u009b.test/features/docker-in-docker:1\n\u001b\u202e';
+  const config = { features: { [id]: {} } };
+  const trusted = applyPolicy(config, { ...context, trusted: true });
+  assert.deepEqual(trusted.config, config);
+  const check = text => {
+    assert.ok(text.includes('"example\\u009b.test/features/docker-in-docker:1\\n\\u001b\\u202e"'));
+    assert.doesNotMatch(text, /[\u001b\u009b\u202e]/u);
+  };
+  check(trusted.warnings[0]);
+  check(summary(config, { slug: 'other/fixture' }, trustDecision('other')));
+  assert.throws(() => applyPolicy(config, context), error => {
+    check(error.message);
+    return true;
+  });
+});
+
 test('untrusted build contexts, Dockerfiles and local Features cannot escape the workspace', () => {
   const options = { ...context, configDir: `${context.workspace}/.devcontainer` };
   assert.doesNotThrow(() => applyPolicy({ build: { dockerfile: 'Dockerfile', context: '..' } }, options));
