@@ -298,6 +298,8 @@ the local path.
 
 Optional overrides are JSON merge patches: objects merge, arrays replace and
 `null` removes a property. Nothing under `overrides/` applies automatically.
+Both override options require a regular, single-link file, not a symlink or
+pipe. Paths inside the workspace must not traverse symlinked directories.
 The supplied orchestration override replaces the very large universal image
 with a base image plus Node and GitHub CLI; it is **not** the complete universal
 toolchain:

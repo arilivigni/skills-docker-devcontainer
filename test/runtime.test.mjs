@@ -345,17 +345,38 @@ test('a launcher-created clone retains owner trust only until its first restrict
   assert.match(start(slug).stderr, /Non-interactive execution refused/);
 });
 
-test('a tracked config replaced by a FIFO is refused before consent without waiting for a writer', t => {
-  const { dir, file, env } = restrictedLauncher(t);
-  fs.unlinkSync(file);
-  const fifo = spawnSync('mkfifo', [file], { encoding: 'utf8' });
-  assert.equal(fifo.status, 0, fifo.stderr);
-  const result = spawnSync(launch, ['not-trusted/fixture', '--dir', dir, '--no-shell'],
-    { env, encoding: 'utf8', timeout: 5000 });
-  assert.ifError(result.error);
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /unsafe launcher file|regular file/);
-  assert.doesNotMatch(result.stdout, /What will run/);
+test('a FIFO in place of a tracked config or override is refused before consent without waiting for a writer', t => {
+  for (const override of [false, true]) {
+    const { dir, file, env } = restrictedLauncher(t);
+    const input = override ? path.join(dir, 'patch.json') : file;
+    if (!override) fs.unlinkSync(file);
+    const fifo = spawnSync('mkfifo', [input], { encoding: 'utf8' });
+    assert.equal(fifo.status, 0, fifo.stderr);
+    const args = override ? ['--override-file', input] : [];
+    const result = spawnSync(launch, ['not-trusted/fixture', '--dir', dir, '--no-shell', ...args],
+      { env, encoding: 'utf8', timeout: 5000 });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /unsafe launcher file|regular file/);
+    assert.doesNotMatch(result.stdout, /What will run/);
+  }
+});
+
+test('an explicit override reads a regular external JSONC patch but never a missing or linked file', t => {
+  const { dir, env, run, lastOverride } = restrictedLauncher(t);
+  const patch = path.join(env.HOME, 'patch.json');
+  const apply = file => run('desktop', '', '--override-file', file);
+  assert.match(apply(patch).stderr, /override.*not found/i);
+  fs.writeFileSync(patch, '// local patch\n{"image":"example.invalid/alternate",}');
+  const launched = apply(patch);
+  assert.equal(launched.status, 0, launched.stderr);
+  assert.equal(lastOverride().image, 'example.invalid/alternate');
+  const alias = path.join(dir, 'patch.json');
+  fs.symlinkSync(patch, alias);
+  assert.match(apply(alias).stderr, /symlink|ELOOP/i);
+  const nested = path.join(dir, 'overrides');
+  fs.symlinkSync(env.HOME, nested, 'dir');
+  assert.match(apply(path.join(nested, 'patch.json')).stderr, /redirected/i);
 });
 
 test('a selected config must be an object even when applying a local override', t => {

@@ -42,9 +42,9 @@ async function main() {
   if (options.help) { console.log(help); return; }
   if (Number(process.versions.node.split('.')[0]) < 20) throw new Error('Node.js 20+ is required.');
   const repository = resolveInput(options.input, options.ref);
-  let workspace = workspacePath(options, repository);
-  const existingWorkspace = fs.existsSync(workspace);
-  if (existingWorkspace) workspace = fs.realpathSync.native(workspace);
+  const destination = workspacePath(options, repository);
+  const existingWorkspace = fs.existsSync(destination);
+  let workspace = existingWorkspace ? fs.realpathSync.native(destination) : destination;
   // All host tools, including Git and gh before consent, inherit this search path.
   process.env.PATH = hostPath(workspace);
   if (options.down) {
@@ -72,7 +72,13 @@ async function main() {
   let config = source.config;
   if (options.override || options.overrideFile) {
     const file = options.overrideFile ? path.resolve(options.overrideFile) : path.join(root, 'overrides', `${repository.repo}.json`);
-    config = mergePatch(config, parseConfigObject(fs.readFileSync(file, 'utf8'), file));
+    // Guard nested paths under either spelling of the workspace, not just the patch's final component.
+    const base = options.overrideFile
+      ? [destination, workspace].find(dir => file.startsWith(dir + path.sep)) ?? path.dirname(file)
+      : root;
+    const patch = readLauncherFile(base, file);
+    if (patch === undefined) throw new Error(`Override file not found: ${file}`);
+    config = mergePatch(config, parseConfigObject(patch, file));
     console.log(`Explicit local override: ${file}`);
   }
   const owners = trustedOwners(process.env.SKILLS_TRUSTED_OWNERS);
