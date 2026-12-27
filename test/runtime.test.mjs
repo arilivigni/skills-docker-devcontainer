@@ -482,6 +482,27 @@ test('the shell bootstrap finds host Node outside explicit and default exercise 
   assert.equal(sibling.status, 0, sibling.stderr);
 });
 
+test('bootstrap path checks preserve trailing newlines in workspaces, checkouts and host paths', t => {
+  const { dir, env, stub } = restrictedLauncher(t);
+  const clone = path.join(env.HOME, 'checkout\n\n');
+  const alias = path.join(env.HOME, 'workspace');
+  const bin = path.join(clone, 'bin');
+  const host = path.join(env.HOME, 'tools\n');
+  fs.renameSync(dir, clone);
+  fs.symlinkSync(clone, alias, 'dir');
+  fs.mkdirSync(bin);
+  fs.mkdirSync(host);
+  stub('node', 'printf "%s" "$PATH"');
+  env.PATH = [bin, path.join(alias, 'bin'), host, env.HOME].join(path.delimiter);
+  const expected = [fs.realpathSync(host), fs.realpathSync(env.HOME)].join(path.delimiter);
+  for (const [script, cwd, ...args] of [[launch, env.HOME, '--dir', clone], [launch, env.HOME, '--dir', alias],
+    [launch, clone, '--dir', '.'], [discover, clone]]) {
+    const result = spawnSync(script, [...args, '--help'], { env, cwd, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, expected);
+  }
+});
+
 test('both entry points skip inherited shell startup files and clear shell and Node preloads for host tools', t => {
   const { dir, env, stub } = restrictedLauncher(t);
   env.BASH_ENV = path.join(dir, 'startup.sh');

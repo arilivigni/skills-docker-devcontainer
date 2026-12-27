@@ -170,7 +170,8 @@ Install host tools outside the exercise clone. Before running Node or other
 host commands, both scripts exclude the destination (including symlinked
 owners and repositories under the default `workspaces` directory), enclosing
 checkouts, recorded workspaces, relative entries and `node_modules/.bin`
-from `PATH`. Run the scripts directly as shown above or use `bash -p`;
+from `PATH`. Directory comparisons preserve the entire resolved name,
+including trailing line breaks. Run the scripts directly as shown above or use `bash -p`;
 plain `bash scripts/launch.sh` bypasses the shebang and can read `BASH_ENV`
 before the script starts. Both scripts clear `BASH_ENV`, `ENV`, `NODE_OPTIONS`
 and `NODE_PATH` before starting Node and other host tools. This applies to

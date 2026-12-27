@@ -1,3 +1,8 @@
+# End path output with a slash so command substitution cannot strip real trailing newlines.
+physical_dir() {
+  cd -P -- "$1" && printf '%s/' "$PWD"
+}
+
 # Match Node's lexical path.resolve before following symlinks. New destinations
 # are fine, but never skip an unresolved directory on the way through "..".
 bootstrap_workspace() {
@@ -18,9 +23,9 @@ bootstrap_workspace() {
     esac
   done
   if [[ -d ${resolved:-/} ]]; then
-    cd -P -- "${resolved:-/}" && pwd -P
+    physical_dir "${resolved:-/}"
   else
-    printf '%s' "$resolved"
+    printf '%s/' "$resolved"
   fi
 }
 
@@ -38,15 +43,17 @@ run_host_node() {
   local workspace checkout link search="${PATH-}:" bin safe=
   local state=~/.skills-docker-devcontainer record root
   local -a excluded
-  checkout=$(pwd -P)
+  checkout=$(physical_dir .)
+  checkout=${checkout%/}
   workspace=$(bootstrap_workspace "${1:-workspaces}" "$checkout")
+  workspace=${workspace%/}
   excluded=("$workspace")
   if [[ -z $1 && -d $workspace ]]; then
     # Before Node parses the slug, cover aliases at both owner and repo level, including dot repos.
     for link in "$workspace"/* "$workspace"/*/* "$workspace"/*/.*; do
       [[ -L $link && -d $link ]] || continue
-      root=$(cd -P -- "$link" && printf '%s/' "$PWD")
-      excluded+=("$root")
+      root=$(physical_dir "$link")
+      excluded+=("${root%/}")
     done
   fi
   shift
@@ -75,7 +82,8 @@ run_host_node() {
     search=${search#*:}
     host_bin "$bin" "${excluded[@]}" || continue
     [[ -d $bin && -x $bin ]] || continue
-    bin=$(cd -P -- "$bin" && pwd -P)
+    bin=$(physical_dir "$bin")
+    bin=${bin%/}
     host_bin "$bin" "${excluded[@]}" || continue
     safe=${safe:+$safe:}$bin
   done
