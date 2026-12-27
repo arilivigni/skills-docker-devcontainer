@@ -381,7 +381,46 @@ export function cliSettings(engine, { workspace, trusted }, directory) {
 
 const imageReference = /^[a-z\d][a-z\d._:/@-]*$/i;
 
+function checkHeredocStages(text) {
+  const pending = [];
+  let continued = '';
+  let escape = '\\';
+  let preamble = true;
+  for (const line of text.split(/\r?\n/)) {
+    if (pending.length) {
+      // The CLI also scans physical lines for stages, so skipping data only in our parser isn't safe.
+      if (/^\s*FROM/im.test(line)) throw new Error('Restricted Dockerfiles cannot contain FROM-like lines in heredoc data.');
+      const { name, stripTabs } = pending[0];
+      if ((stripTabs ? line.replace(/^\t+/, '') : line) === name) pending.shift();
+      continue;
+    }
+    if (/^\s*#/.test(line)) {
+      if (preamble) escape = /^\s*#\s*escape\s*=\s*([\\`])\s*$/i.exec(line)?.[1] ?? escape;
+      continue;
+    }
+    if (!line.trim()) continue;
+    preamble = false;
+    const part = line.trimEnd();
+    if (part.endsWith(escape) && !part.endsWith(escape + escape)) {
+      continued += part.slice(0, -1);
+      continue;
+    }
+    const instruction = continued + line;
+    continued = '';
+    if (!instruction.includes('<<') || !/^\s*(?:ONBUILD\s+)?(?:ADD|COPY|RUN)\s/i.test(instruction)) continue;
+    // Only a whole word can open a heredoc, not text inside a quoted shell argument.
+    for (const [word] of instruction.matchAll(/(?:[^\s'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+/g)) {
+      if (!/^\d*<<./.test(word)) continue;
+      const marker = /^\d*<<(-?)(['"]?)([\w.-]+)\2$/.exec(word);
+      if (!marker) throw new Error('Restricted Dockerfiles require simple literal heredoc delimiters.');
+      pending.push({ name: marker[3], stripTabs: marker[1] === '-' });
+    }
+  }
+  if (pending.length) throw new Error('Unterminated heredoc in restricted Dockerfile.');
+}
+
 function prepareDockerfile(text, build) {
+  checkHeredocStages(text);
   const stages = new Set();
   const images = new Set();
   // Inspect every external stage rather than guessing which build target or ARG will win.

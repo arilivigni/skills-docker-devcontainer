@@ -802,7 +802,8 @@ test('restricted builds keep the inspected Dockerfile and resolve stage names wi
   env.HOST_CREDENTIAL = 'fixture-only';
   env.DOCKER_CONTEXT = 'desktop';
   fs.writeFileSync(file, JSON.stringify({ build: { dockerfile: '../Dockerfile', target: 'DEV' } }));
-  const source = 'FROM example.invalid/base:CI AS Builder\r\nRUN echo Builder\r\nFROM builder AS Dev\r\n';
+  const payload = "COPY <<'TEXT' /message\r\nKeep MixedCase\r\nTEXT\r\nRUN printf '%s' 'example <<NOTICE'\r\n";
+  const source = `FROM example.invalid/base:CI AS Builder\r\n${payload}RUN echo Builder\r\nFROM builder AS Dev\r\n`;
   fs.writeFileSync(path.join(dir, 'Dockerfile'), source);
   fs.writeFileSync(path.join(dir, 'Dockerfile.dockerignore'), 'ignored\n');
   stub('docker', `case "$1" in
@@ -822,7 +823,8 @@ const config = JSON.parse(fs.readFileSync(option('--override-config'), 'utf8'));
 const workspace = option('--workspace-folder');
 const dockerfile = path.resolve(path.dirname(option('--config')), config.build.dockerfile);
 fs.writeFileSync(path.join(workspace, 'Dockerfile'), 'FROM changed\\n');
-assert.equal(fs.readFileSync(dockerfile, 'utf8'), 'FROM example.invalid/base:CI AS builder\\r\\nRUN echo Builder\\r\\nFROM builder AS dev\\r\\n');
+assert.equal(fs.readFileSync(dockerfile, 'utf8'), 'FROM example.invalid/base:CI AS builder\\r\\n' +
+  ${JSON.stringify(payload)} + 'RUN echo Builder\\r\\nFROM builder AS dev\\r\\n');
 assert.equal(fs.readFileSync(dockerfile + '.dockerignore', 'utf8'), 'ignored\\n');
 assert.equal(config.build.context, workspace);
 assert.equal(config.build.target, 'dev');
@@ -833,6 +835,30 @@ if (action === 'read-configuration') console.log(JSON.stringify({ configuration:
   const result = run('desktop');
   assert.equal(result.status, 0, result.stderr);
   assert.equal(fs.readFileSync(path.join(env.HOME, 'images'), 'utf8'), 'example.invalid/base:CI\n');
+});
+
+test('restricted builds refuse FROM-like heredoc data before image or CLI inspection', t => {
+  const { dir, file, run, env, stub } = restrictedLauncher(t);
+  const dockerfile = path.join(dir, 'Dockerfile');
+  fs.writeFileSync(file, JSON.stringify({ build: { dockerfile: '../Dockerfile' } }));
+  stub('docker', `case "$1" in
+    image|pull) echo "$1" >> "$HOME/images"; exit 1 ;;
+    context) echo desktop ;;
+    ps|info) exit 0 ;;
+    *) exit 1 ;;
+  esac`);
+  for (const [opener, end] of [["COPY <<'TEXT' /message", 'TEXT'], ['RUN <<-"SCRIPT"', '\tSCRIPT'],
+    ['RUN \\\n  <<SCRIPT', 'SCRIPT'],
+    ['COPY <<ONE <<TWO /files/\nordinary text\nONE', 'TWO']]) {
+    const source = `FROM scratch AS Actual\n${opener}\n\tFROM sample.invalid/example:Test AS PreserveCase\n${end}\n`;
+    fs.writeFileSync(dockerfile, source);
+    const result = run('desktop');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /heredoc/i);
+    assert.equal(fs.readFileSync(dockerfile, 'utf8'), source);
+    assert.equal(fs.existsSync(path.join(env.HOME, 'images')), false);
+    assert.equal(fs.existsSync(path.join(env.HOME, 'last-override')), false);
+  }
 });
 
 test('restricted builds refuse Dockerfiles with an unresolved base image', t => {
