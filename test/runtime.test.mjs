@@ -97,14 +97,18 @@ test('workspace reuse checks repository identity rather than trusting an arbitra
   await assert.rejects(fetchWorkspace({ slug: 'not-trusted/fixture' }, dir, false), /standalone clone/);
 });
 
-test('reused workspaces verify refs through GitHub without fetching from the configured origin', async t => {
-  const { dir, git } = workspace(t);
+function commitFixture(git) {
   git(['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'core.hooksPath=/dev/null',
     'commit', '--quiet', '--no-gpg-sign', '-m', 'Fixture']);
+  return git(['rev-parse', 'HEAD']);
+}
+
+test('reused workspaces verify refs through GitHub without fetching from the configured origin', async t => {
+  const { dir, git } = workspace(t);
+  let sha = commitFixture(git);
   git(['remote', 'set-url', 'origin', 'git@github.com:not-trusted/fixture.git']);
   git(['config', 'protocol.ssh.allow', 'never']);
   const repository = { slug: 'not-trusted/fixture', ref: 'topic/ports' };
-  let sha = git(['rev-parse', 'HEAD']);
   t.mock.method(globalThis, 'fetch', async url => {
     assert.equal(url, 'https://api.github.com/repos/not-trusted/fixture/commits/topic%2Fports');
     return Response.json({ sha });
@@ -864,6 +868,29 @@ test('reuse regenerates the restricted adapter and keeps allocations separate by
   adapter('other|unix:///other.sock');
   assert.equal(stateFiles().length, 2);
   assert.deepEqual(adapter('desktop|unix:///desktop.sock', 'existing'), first);
+});
+
+test('a branch, its commit SHA and the same checkout without a ref share one container', t => {
+  const { git, file, stub, run, lastOverride } = restrictedLauncher(t);
+  const sha = commitFixture(git);
+  stub('gh', `case "$1 $2" in
+    'auth status') exit 0 ;;
+    'api user') echo learner ;;
+    'api repos/not-trusted/fixture/commits/main'|'api repos/not-trusted/fixture/commits/${sha}') echo '{"sha":"${sha}"}' ;;
+    'api repos/not-trusted/fixture/commits/other') echo '{"sha":"${'0'.repeat(40)}"}' ;;
+    *) exit 1 ;;
+  esac`);
+  const first = run('desktop', '', '--ref', 'main');
+  assert.equal(first.status, 0, first.stderr);
+  const expected = lastOverride();
+  for (const args of [['--ref', sha], [], ['--ref', 'main']]) {
+    const reused = run('desktop', 'existing', ...args);
+    assert.equal(reused.status, 0, reused.stderr);
+    assert.deepEqual(lastOverride(), expected);
+  }
+  assert.match(run('desktop', 'existing', '--ref', 'other').stderr, /different ref/);
+  fs.writeFileSync(file, '{"image":"example.invalid/changed"}');
+  assert.match(run('desktop', 'existing', '--ref', sha).stderr, /--rebuild/);
 });
 
 test('restricted reuse isolates all CLI reads from changes to the adjacent adapter', t => {

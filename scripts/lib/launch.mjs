@@ -121,8 +121,12 @@ async function main() {
   }
   const user = useGh ? githubCLI(['api', 'user', '--jq', '.login']) : undefined;
   const composePorts = composePublications(launchConfig, policyContext.configDir, workspace, engine);
-  const fingerprint = createHash('sha256').update(JSON.stringify({ config: launchConfig, source: source.relative, repository, user, composePorts,
-    trusted: policy.trusted, forwardToken: policy.forwardToken })).digest('hex');
+  // The requested ref selects or verifies the checkout; its spelling doesn't affect the adapter.
+  const { owner, repo, slug } = repository;
+  const fingerprint = createHash('sha256').update(JSON.stringify({
+    config: launchConfig, source: source.relative, repository: { owner, repo, slug }, user, composePorts,
+    trusted: policy.trusted, forwardToken: policy.forwardToken,
+  })).digest('hex');
   let cachedHosts;
   if (existing.length && !options.rebuild) {
     const text = readLauncherFile(stateRoot, stateFile);

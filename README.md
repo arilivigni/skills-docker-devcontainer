@@ -76,9 +76,10 @@ reset or silently updated**. The launcher compares `HEAD` with the requested
 ref through the GitHub API instead of fetching via
 the workspace's Git settings. Local Git metadata reads time out after five
 seconds so a blocked config include cannot stall launch or cleanup. This
-limit does not apply to clones or network fetches. A different commit needs
-another `--dir`. Use a standalone clone with its own `.git` directory, not a
-linked Git worktree.
+limit does not apply to clones or network fetches. Switching between a branch,
+tag or SHA that resolves to the same `HEAD`, or omitting `--ref`, does not
+require a rebuild. A ref pointing to a different commit needs another `--dir`.
+Use a standalone clone with its own `.git` directory, not a linked Git worktree.
 Keep exercise workspaces separate. A `--dir` inside a recorded workspace or
 containing one is refused, including through symlinks. Use sibling directories
 so one container cannot replace another workspace's mount source.
