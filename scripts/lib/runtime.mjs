@@ -68,12 +68,18 @@ export async function remoteTree(repository, useGh) {
 
 export async function remoteConfig(repository, configName, useGh) {
   const tree = await remoteTree(repository, useGh);
-  const selected = selectConfig(tree.filter(entry => entry.type === 'blob').map(entry => entry.path), configName);
-  if (!selected) return {};
-  const entry = tree.find(item => item.path === selected);
-  if (entry.mode === '120000') throw new Error('Symlinked devcontainer configs are not supported.');
+  const relative = selectConfig(tree.filter(entry => entry.type === 'blob').map(entry => entry.path), configName);
+  if (!relative) return {};
+  return { relative, config: await readConfigBlob(repository, tree, relative, useGh) };
+}
+
+export async function readConfigBlob(repository, tree, relative, useGh) {
+  const entry = tree.find(item => item.path === relative);
+  if (entry.mode === '120000') {
+    throw new Error(`Symlinked devcontainer configs are not supported: ${repository.slug}/${relative}`);
+  }
   const blob = await github(`repos/${repository.slug}/git/blobs/${entry.sha}`, useGh);
-  return { relative: selected, config: parseConfigObject(Buffer.from(blob.content, 'base64').toString('utf8'), selected) };
+  return parseConfigObject(Buffer.from(blob.content, 'base64').toString('utf8'), relative);
 }
 
 function gitDirectory(workspace) {

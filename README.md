@@ -396,10 +396,12 @@ node --test test/*.test.mjs
 Tests are dependency-free and need no Docker. PR CI runs them on Linux and macOS.
 The scheduled workflow discovers `skills-course` repositories with devcontainers
 using `scripts/list-exercises.sh --devcontainer --json`, then starts each on an
-isolated Docker runner without forwarding a repository token. A separate
-issue-writing job keeps one regression issue open until all expected results
-are downloaded and no non-heavy checks fail. Universal-image failures are
-recorded as best-effort. Local discovery on 2026-12-26 returned 23 distinct
+isolated Docker runner without forwarding a repository token. Like `--dry-run`,
+discovery fails on a selected symlinked config rather than omitting it or
+falling back to another file. A separate reporting job keeps one regression
+issue open until discovery succeeds, all expected results download and no
+non-heavy checks fail. Universal-image failures are recorded as best-effort.
+Local discovery on 2026-12-27 returned 23 distinct
 matrix entries, including two heavy configs, not a fixed catalog. The workflows
 passed actionlint, but the scheduled startup and issue-reporting jobs have not
 run end to end. Scheduled and manual dispatch require the workflow on the

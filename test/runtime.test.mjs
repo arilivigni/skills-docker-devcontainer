@@ -410,6 +410,32 @@ test('dry runs and discovery reject a non-object GitHub config', t => {
   }
 });
 
+test('discovery cannot skip a selected symlink or fall back to a lower-priority config', t => {
+  const { env, stub } = restrictedLauncher(t);
+  stub('gh', `case "$1 $2" in
+    'search repos') echo '[{"name":"fixture"}]' ;;
+    'api repos/skills/fixture') echo '{"default_branch":"main","owner":{"login":"skills"},"id":123}' ;;
+    'api repos/skills/fixture/git/trees/'*) echo "$TREE" ;;
+    'api repos/skills/fixture/git/blobs/regular') echo '{"content":"${Buffer.from('{}').toString('base64')}"}' ;;
+    *) exit 1 ;;
+  esac`);
+  const regular = { type: 'blob', mode: '100644', path: '.devcontainer.json', sha: 'regular' };
+  const link = path => ({ type: 'blob', mode: '120000', path, sha: 'link' });
+  const list = tree => spawnSync(discover, ['--devcontainer', '--json'],
+    { env: { ...env, TREE: JSON.stringify({ tree }) }, encoding: 'utf8' });
+  for (const tree of [[link('.devcontainer.json')], [link('.devcontainer/devcontainer.json'), regular],
+    [{ ...regular, path: '.devcontainer/a/devcontainer.json' }, link('.devcontainer/b/devcontainer.json')]]) {
+    const result = list(tree);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Symlinked devcontainer.*skills\/fixture/);
+    assert.equal(result.stdout, '');
+  }
+  const valid = list([regular, link('.devcontainer/b/devcontainer.json'), link('README.md')]);
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.deepEqual(JSON.parse(valid.stdout).include,
+    [{ repository: 'skills/fixture', configName: '', id: 'fixture', heavy: false }]);
+});
+
 test('discovery, inspection, cloning and account lookups stay on github.com with an enterprise default', t => {
   const { dir, env, stub } = restrictedLauncher(t);
   env.GH_HOST = 'enterprise.example';

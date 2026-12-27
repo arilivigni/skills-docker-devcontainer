@@ -1,6 +1,5 @@
-import { githubCLI, github, remoteTree } from './runtime.mjs';
+import { githubCLI, remoteTree, readConfigBlob } from './runtime.mjs';
 import { resolveInput, selectConfig, configChoices } from './resolver.mjs';
-import { parseConfigObject } from './jsonc.mjs';
 
 async function main() {
   const args = process.argv.slice(2);
@@ -21,13 +20,12 @@ async function main() {
       continue;
     }
     const tree = await remoteTree(repository, true);
-    const files = tree.filter(entry => entry.type === 'blob' && entry.mode !== '120000').map(entry => entry.path);
+    const files = tree.filter(entry => entry.type === 'blob').map(entry => entry.path);
     const hasDefault = files.includes('.devcontainer/devcontainer.json') || files.includes('.devcontainer.json');
     const choices = hasDefault ? [''] : configChoices(files);
     for (const configName of choices) {
       const relative = selectConfig(files, configName || undefined);
-      const blob = await github(`repos/${repository.slug}/git/blobs/${tree.find(entry => entry.path === relative).sha}`, true);
-      const config = parseConfigObject(Buffer.from(blob.content, 'base64').toString('utf8'), relative);
+      const config = await readConfigBlob(repository, tree, relative, true);
       entries.push({ repository: repository.slug, configName,
         id: `${repository.repo}${configName ? `-${configName}` : ''}`,
         heavy: /\/universal:/.test(config.image || '') });
