@@ -702,13 +702,20 @@ test('restricted Dockerfile builds check raw base image labels before the CLI ca
   }
 });
 
-test('restricted builds keep the inspected Dockerfile and original context through startup', t => {
-  const { dir, file, run, env } = restrictedLauncher(t, { shell: true });
+test('restricted builds keep the inspected Dockerfile and resolve stage names without folding image tags', t => {
+  const { dir, file, run, env, stub } = restrictedLauncher(t, { shell: true });
   env.HOST_CREDENTIAL = 'fixture-only';
   env.DOCKER_CONTEXT = 'desktop';
-  fs.writeFileSync(file, JSON.stringify({ build: { dockerfile: '../Dockerfile' } }));
-  fs.writeFileSync(path.join(dir, 'Dockerfile'), 'FROM example.invalid/base\n');
+  fs.writeFileSync(file, JSON.stringify({ build: { dockerfile: '../Dockerfile', target: 'DEV' } }));
+  const source = 'FROM example.invalid/base:CI AS Builder\r\nRUN echo Builder\r\nFROM builder AS Dev\r\n';
+  fs.writeFileSync(path.join(dir, 'Dockerfile'), source);
   fs.writeFileSync(path.join(dir, 'Dockerfile.dockerignore'), 'ignored\n');
+  stub('docker', `case "$1" in
+    image) echo "$3" >> "$HOME/images"; echo '[{"Config":{"Labels":{}}}]' ;;
+    context) echo desktop ;;
+    ps|info) exit 0 ;;
+    *) exit 1 ;;
+  esac`);
   fs.writeFileSync(path.join(env.HOME, 'npx'), `#!/usr/bin/env node
 const fs = require('node:fs');
 const path = require('node:path');
@@ -720,15 +727,17 @@ const config = JSON.parse(fs.readFileSync(option('--override-config'), 'utf8'));
 const workspace = option('--workspace-folder');
 const dockerfile = path.resolve(path.dirname(option('--config')), config.build.dockerfile);
 fs.writeFileSync(path.join(workspace, 'Dockerfile'), 'FROM changed\\n');
-assert.equal(fs.readFileSync(dockerfile, 'utf8'), 'FROM example.invalid/base\\n');
+assert.equal(fs.readFileSync(dockerfile, 'utf8'), 'FROM example.invalid/base:CI AS builder\\r\\nRUN echo Builder\\r\\nFROM builder AS dev\\r\\n');
 assert.equal(fs.readFileSync(dockerfile + '.dockerignore', 'utf8'), 'ignored\\n');
 assert.equal(config.build.context, workspace);
+assert.equal(config.build.target, 'dev');
 assert.equal(process.env.HOST_CREDENTIAL, undefined);
 assert.equal(process.env.DOCKER_CONTEXT, 'desktop');
 if (action === 'read-configuration') console.log(JSON.stringify({ configuration: config, mergedConfiguration: config }));
 `);
   const result = run('desktop');
   assert.equal(result.status, 0, result.stderr);
+  assert.equal(fs.readFileSync(path.join(env.HOME, 'images'), 'utf8'), 'example.invalid/base:CI\n');
 });
 
 test('restricted builds refuse Dockerfiles with an unresolved base image', t => {

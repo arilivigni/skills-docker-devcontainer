@@ -356,21 +356,25 @@ export function cliSettings(engine, { workspace, trusted }, directory) {
 
 const imageReference = /^[a-z\d][a-z\d._:/@-]*$/i;
 
-function dockerfileImages(file) {
+function prepareDockerfile(text, build) {
   const stages = new Set();
   const images = new Set();
   // Inspect every external stage rather than guessing which build target or ARG will win.
   const error = 'Restricted Dockerfiles require literal FROM image references, optionally followed by AS stage.';
-  for (const line of fs.readFileSync(file, 'utf8').split(/[\r\n]/)) {
-    if (!/^\s*FROM/i.test(line)) continue;
-    const from = /^\s*FROM\s+(\S+)(?:\s+AS\s+([a-z\d_.-]+))?\s*$/i.exec(line);
-    if (!from || !imageReference.test(from[1])) throw new Error(error);
-    if (!stages.has(from[1])) images.add(from[1]);
-    if (from[2]) stages.add(from[2]);
-  }
+  const content = text.replace(/^[^\S\r\n]*FROM[^\r\n]*/gim, line => {
+    const from = /^(\s*FROM\s+)(\S+)(?:(\s+AS\s+)([a-z\d_.-]+))?(\s*)$/i.exec(line);
+    if (!from || !imageReference.test(from[2])) throw new Error(error);
+    const [, prefix, image, as, alias, trailing] = from;
+    // Docker folds stage names; the CLI's metadata lookup is case-sensitive. Never fold an image tag.
+    const internal = stages.has(image.toLowerCase());
+    if (!internal) images.add(image);
+    if (alias) stages.add(alias.toLowerCase());
+    return prefix + (internal ? image.toLowerCase() : image) + (alias ? as + alias.toLowerCase() : '') + trailing;
+  });
   if (!images.size) throw new Error(error);
   images.delete('scratch'); // Docker's empty base has no registry image or labels.
-  return images;
+  if (typeof build.target === 'string' && stages.has(build.target.toLowerCase())) build.target = build.target.toLowerCase();
+  return { content, images };
 }
 
 function pinnedFeatureSource(source, integrity, cli) {
@@ -431,7 +435,7 @@ export function inspectMetadata(config, common, cli, context, repository, policy
     if (Object.hasOwn(entry, 'initializeCommand')) throw new Error('Restricted metadata cannot contain initializeCommand.');
     return applyPolicy(entry, context).config;
   }
-  const references = context.privateDockerfile ? dockerfileImages(context.privateDockerfile) : [config.image];
+  const references = context.dockerfileImages ?? [config.image];
   for (const image of references) {
     if (typeof image !== 'string' || !imageReference.test(image)) throw new Error('Invalid image reference.');
     let raw = command(cli.dockerPath, ['image', 'inspect', image], { ...cli, optional: true });
@@ -570,13 +574,14 @@ export async function withCLIOverride(context, local, config, use) {
     if (build && Object.hasOwn(build, key)) {
       // Keep the CLI on the exact FROM statements we inspect, without moving the build context.
       const original = path.resolve(configDir, build[key].replaceAll('${localWorkspaceFolder}', workspace));
-      const content = readLauncherFile(workspace, original);
-      if (content === undefined) throw new Error(`Dockerfile not found: ${original}`);
+      const text = readLauncherFile(workspace, original);
+      if (text === undefined) throw new Error(`Dockerfile not found: ${original}`);
+      const { content, images } = prepareDockerfile(text, build);
       fs.writeFileSync(dockerfile, content, options);
       const ignore = readLauncherFile(workspace, `${original}.dockerignore`);
       if (ignore !== undefined) fs.writeFileSync(`${dockerfile}.dockerignore`, ignore, options);
       build[key] = dockerfile;
-      context = { ...context, privateDockerfile: dockerfile };
+      context = { ...context, privateDockerfile: dockerfile, dockerfileImages: images };
     }
     if (Object.keys(snapshot.features || {}).length) context = { ...context, featureLock };
     fs.writeFileSync(override, JSON.stringify(snapshot), options);

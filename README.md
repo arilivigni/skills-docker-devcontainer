@@ -144,8 +144,10 @@ fails closed. Even with `--trust`:
 - Before restricted startup, the launcher checks raw image labels, including
   Dockerfile base images, before the CLI can expand host variables. Use literal
   `FROM image` or `FROM image AS stage` lines; variable bases and other forms
-  that cannot be checked are refused. The CLI receives only basic runtime and
-  engine settings, not the full host environment.
+  that cannot be checked are refused. The private copy uses lowercase stage
+  names and matching build targets so the CLI resolves them like Docker.
+  External image tags retain their case. The CLI receives only basic runtime
+  and engine settings, not the full host environment.
 - Use fully qualified OCI Features or direct HTTPS Feature archives. Tags
   work: the launcher checks the resolved metadata and freezes the digest of
   each Feature and its `dependsOn` dependencies for startup. Local Features,
