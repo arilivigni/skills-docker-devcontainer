@@ -74,8 +74,11 @@ The launcher checks the github.com origin of both new and reused clones.
 New clones check out an explicit ref detached. Existing workspaces are **not
 reset or silently updated**. The launcher compares `HEAD` with the requested
 ref through the GitHub API instead of fetching via
-the workspace's Git settings. A different commit needs another `--dir`. Use
-a standalone clone with its own `.git` directory, not a linked Git worktree.
+the workspace's Git settings. Local Git metadata reads time out after five
+seconds so a blocked config include cannot stall launch or cleanup. This
+limit does not apply to clones or network fetches. A different commit needs
+another `--dir`. Use a standalone clone with its own `.git` directory, not a
+linked Git worktree.
 Keep exercise workspaces separate. A `--dir` inside a recorded workspace or
 containing one is refused, including through symlinks. Use sibling directories
 so one container cannot replace another workspace's mount source.
@@ -179,7 +182,9 @@ from `gh auth token --hostname github.com` using the CLI's `--remote-env`.
 For restricted launches this happens only with `--forward-token`, separately from
 execution consent. No token is written into
 the generated config. Lifecycle commands can read and exfiltrate a forwarded
-token; use the least-privileged credential possible.
+token; use the least-privileged credential possible. During `up`, the launcher
+streams prompts and progress without waiting for a newline. It redacts the
+literal forwarded token even when split across writes on the same stream.
 
 ## What the local adapter changes
 

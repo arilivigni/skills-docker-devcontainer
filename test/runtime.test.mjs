@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { localConfig, readLauncherFile, writeAdapters, fetchWorkspace, inspectMetadata, managedContainers,
@@ -112,6 +113,24 @@ test('reused workspaces verify refs through GitHub without fetching from the con
   sha = '0'.repeat(40);
   await assert.rejects(fetchWorkspace(repository, dir, false), /different ref/);
   assert.equal(fs.existsSync(path.join(dir, '.git/FETCH_HEAD')), false);
+});
+
+test('workspace Git reads time out when an included config blocks', t => {
+  const { dir, git, env } = restrictedLauncher(t);
+  const fifo = path.join(dir, '.git', 'local-settings');
+  const created = spawnSync('mkfifo', [fifo], { encoding: 'utf8' });
+  assert.equal(created.status, 0, created.stderr);
+  git(['config', 'include.path', 'local-settings']);
+  // Hold a writer so the read blocks until timeout, then release it even on regression.
+  const writer = fs.openSync(fifo, fs.constants.O_RDWR | fs.constants.O_NONBLOCK);
+  const result = spawnSync(launch, ['not-trusted/fixture', '--dir', dir, '--down'],
+    { env, encoding: 'utf8', timeout: 10000 });
+  fs.unlinkSync(fifo);
+  fs.closeSync(writer);
+  assert.ifError(result.error);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /git timed out/i);
+  assert.doesNotMatch(result.stdout, /Remove launcher-managed/);
 });
 
 test('noninteractive untrusted launch refuses before engine execution or adapter writes', t => {
@@ -906,6 +925,37 @@ test('noninteractive CLI output preserves multibyte text and redacts tokens on b
   assert.equal(result.status, 0);
   assert.ok(result.stdout.includes(`${text} [REDACTED]\n`));
   assert.ok(result.stderr.endsWith(`${text} [REDACTED]`));
+});
+
+test('CLI prompts arrive before a newline without exposing tokens split across writes', async t => {
+  const { dir, env, stub } = restrictedLauncher(t);
+  env.GH_TOKEN = 'fixture-only';
+  stub('npx', `case "$3" in
+    read-configuration) echo '{"mergedConfiguration":{}}' ;;
+    up)
+      printf 'Continue? fixture-'
+      read -r answer || exit 1
+      printf 'only\\n'
+      printf 'Next? fixt' >&2
+      read -r answer || exit 1
+      printf 'ure-only' >&2 ;;
+  esac`);
+  const child = spawn(launch, ['not-trusted/fixture', '--dir', dir, '--trust', '--no-shell', '--forward-token'], { env });
+  const timer = setTimeout(() => child.stdin.end(), 5000);
+  t.after(() => clearTimeout(timer));
+  let stdout = '', stderr = '';
+  child.stdout.setEncoding('utf8').on('data', data => {
+    stdout += data;
+    if (stdout.endsWith('Continue? ')) child.stdin.write('yes\n');
+  });
+  child.stderr.setEncoding('utf8').on('data', data => {
+    stderr += data;
+    if (stderr.endsWith('Next? ')) child.stdin.end('yes\n');
+  });
+  const [status] = await once(child, 'close');
+  assert.equal(status, 0, stderr);
+  assert.ok(stdout.includes('Continue? [REDACTED]\n'));
+  assert.ok(stderr.endsWith('Next? [REDACTED]'));
 });
 
 test('restricted launch refuses a temporary directory inside the workspace', t => {

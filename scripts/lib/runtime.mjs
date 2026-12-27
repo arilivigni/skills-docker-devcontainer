@@ -1,4 +1,5 @@
 import { spawnSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -8,14 +9,17 @@ import { parseJSONC, parseConfigObject } from './jsonc.mjs';
 import { applyPolicy, summary } from './policy.mjs';
 import { requestedPorts } from './adapter.mjs';
 
-export function command(executable, args, { env = process.env, cwd, input, optional = false } = {}) {
-  const result = spawnSync(executable, args, { encoding: 'utf8', env, cwd, input, maxBuffer: 16 * 1024 * 1024 });
+export function command(executable, args, { env = process.env, cwd, input, timeout, optional = false } = {}) {
+  const result = spawnSync(executable, args, {
+    encoding: 'utf8', env, cwd, input, timeout, killSignal: timeout ? 'SIGKILL' : undefined, maxBuffer: 16 * 1024 * 1024,
+  });
   if (result.error?.code === 'ENOENT') {
     if (optional) return undefined;
     throw new Error(`Missing required tool: ${executable}. See docs/container-engines.md.`);
   }
   if (result.error || result.status !== 0) {
     if (optional) return undefined;
+    if (result.error?.code === 'ETIMEDOUT') throw new Error(`${executable} timed out after ${timeout} ms.`);
     throw new Error(`${executable} failed: ${result.error?.message || result.stderr?.trim() || `exit ${result.status}`}`);
   }
   return result.stdout.trim();
@@ -81,9 +85,11 @@ function gitDirectory(workspace) {
 }
 
 function readWorkspaceGit(workspace, args) {
-  // A running container can edit local Git settings. These reads need neither hooks nor transports.
+  // Even a local config include can block on a pipe in the mounted checkout.
   return command('git', ['--no-optional-locks', '-C', workspace, '-c', 'core.hooksPath=/dev/null',
-    '-c', 'core.fsmonitor=false', ...args], { env: { ...process.env, GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1' } });
+    '-c', 'core.fsmonitor=false', ...args], {
+    env: { ...process.env, GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1' }, timeout: 5000,
+  });
 }
 
 export function verifyWorkspaceOrigin(workspace, slug) {
@@ -611,29 +617,34 @@ export async function withCLIOverride(context, local, config, use) {
   }
 }
 
+async function forwardOutput(stream, target, token) {
+  let pending = '';
+  for await (let text of stream.setEncoding('utf8')) {
+    if (token) {
+      const parts = (pending + text).split(token);
+      const tail = parts.pop();
+      // Hold only a possible token prefix; prompts and progress need not end in a newline.
+      let end = Math.max(0, tail.length - token.length + 1);
+      while (end < tail.length && !token.startsWith(tail.slice(end))) end++;
+      pending = tail.slice(end);
+      parts.push(tail.slice(0, end));
+      text = parts.join('[REDACTED]');
+    }
+    if (text && !target.write(text)) await once(target, 'drain');
+  }
+  if (pending) target.write(pending);
+}
+
 export async function runCLI(args, { env, cwd, token, interactive = false }) {
   // Tokens reach only explicit --remote-env, never the host initializer's environment.
   const child = spawn('npx', ['--yes', '@devcontainers/cli', ...args], {
     cwd, env, stdio: interactive ? 'inherit' : ['inherit', 'pipe', 'pipe'],
   });
-  if (!interactive) {
-    for (const [stream, target] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
-      let pending = '';
-      const redact = text => token ? text.split(token).join('[REDACTED]') : text;
-      stream.setEncoding('utf8').on('data', data => {
-        pending += data;
-        const end = pending.lastIndexOf('\n');
-        if (end >= 0) {
-          target.write(redact(pending.slice(0, end + 1)));
-          pending = pending.slice(end + 1);
-        }
-      });
-      stream.on('end', () => { if (pending) target.write(redact(pending)); });
-    }
-  }
-  const status = await new Promise((resolve, reject) => {
-    child.once('error', reject);
-    child.once('close', (code, signal) => signal ? reject(new Error(`Dev Containers CLI interrupted by ${signal}.`)) : resolve(code));
-  });
+  const outputs = interactive ? [] : [
+    forwardOutput(child.stdout, process.stdout, token),
+    forwardOutput(child.stderr, process.stderr, token),
+  ];
+  const [[status, signal]] = await Promise.all([once(child, 'close'), ...outputs]);
+  if (signal) throw new Error(`Dev Containers CLI interrupted by ${signal}.`);
   if (status !== 0) throw new Error(`Dev Containers CLI failed (exit ${status}). Review the lifecycle/build output above; upstream files were not rewritten.`);
 }
