@@ -110,7 +110,11 @@ SKILLS_TRUSTED_OWNERS=skills,arilivigni scripts/launch.sh arilivigni/my-exercise
 ```
 
 Owner trust applies only to a clone the launcher acquired and can still
-identify. A matching Git origin alone isn't proof: the container can edit it.
+identify. A matching Git origin alone isn't proof: the container can edit it,
+and Git can keep an old URL after a transfer. The launcher checks the GitHub
+API owner and repository ID before and after cloning. It rechecks the owner
+before reusing verified provenance and when planning a dry run. For a transfer,
+use the current owner/name and a new `--dir`. `--down` needs no GitHub API call.
 Manually cloned, unverified and previously restricted workspaces stay
 restricted even if you later allowlist the owner. Use a **new `--dir`** for
 a fresh clone with owner trust. Changing a recorded workspace's repository

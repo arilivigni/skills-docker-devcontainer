@@ -237,8 +237,10 @@ test('unverified and legacy workspaces require restricted consent even for an al
 function trustedClone({ dir, env, stub }) {
   env.SKILLS_TRUSTED_OWNERS = 'not-trusted';
   env.FIXTURE = dir;
+  env.FIXTURE_OWNER = 'Not-Trusted';
   stub('gh', `case "$1 $2" in
     'auth status') exit 0 ;;
+    'api repos/'*) printf '{"id":123,"owner":{"login":"%s"}}\\n' "$FIXTURE_OWNER" ;;
     'repo clone') mv "$FIXTURE" "$4" ;;
     'api user') echo learner ;;
     'auth token') echo fixture-only ;;
@@ -246,6 +248,53 @@ function trustedClone({ dir, env, stub }) {
   esac`);
   return path.join(env.HOME, 'verified');
 }
+
+test('a transfer cannot inherit owner trust on acquisition, dry run or reuse', t => {
+  const fixture = restrictedLauncher(t);
+  const { env } = fixture;
+  const clone = trustedClone(fixture);
+  const start = (...args) => spawnSync(launch, ['not-trusted/fixture', '--dir', clone, '--no-shell', ...args],
+    { env, encoding: 'utf8' });
+  const transferred = (...args) => {
+    env.FIXTURE_OWNER = 'different-owner';
+    const result = start(...args);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /GitHub.*owner.*transferred/i);
+    assert.doesNotMatch(result.stdout, /What will run|Owner policy: trusted/);
+  };
+  transferred('--trust');
+  assert.equal(fs.existsSync(clone), false);
+  transferred('--dry-run', '--ref', 'main');
+  env.FIXTURE_OWNER = 'Not-Trusted';
+  const verified = start();
+  assert.equal(verified.status, 0, verified.stderr);
+  assert.match(verified.stdout, /Owner policy: trusted/);
+  transferred();
+  assert.equal(start('--down').status, 0);
+});
+
+test('a transfer or replacement during cloning gets no trusted provenance even with the original URL', t => {
+  for (const [id, login, error] of [[123, 'different-owner', /GitHub.*owner.*transferred/i],
+    [456, 'not-trusted', /repository changed during cloning/i]]) {
+    const { dir, env, stub } = restrictedLauncher(t);
+    env.FIXTURE = dir;
+    env.SKILLS_TRUSTED_OWNERS = 'not-trusted';
+    stub('gh', `case "$1 $2" in
+      'auth status') exit 0 ;;
+      'api repos/not-trusted/fixture')
+        if [ -d "$FIXTURE" ]; then echo '{"id":123,"owner":{"login":"not-trusted"}}'
+        else echo '${JSON.stringify({ id, owner: { login } })}'; fi ;;
+      'repo clone') mv "$FIXTURE" "$4" ;;
+      *) exit 1 ;;
+    esac`);
+    const clone = path.join(env.HOME, 'clone');
+    const result = spawnSync(launch, ['not-trusted/fixture', '--dir', clone, '--no-shell'], { env, encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, error);
+    assert.ok(fs.existsSync(path.join(clone, '.git')));
+    assert.equal(fs.existsSync(path.join(env.HOME, '.skills-docker-devcontainer')), false);
+  }
+});
 
 test('a launcher-created clone retains owner trust only until its first restricted launch', t => {
   const fixture = restrictedLauncher(t);
@@ -305,7 +354,7 @@ test('dry runs and discovery reject a non-object GitHub config', t => {
   stub('gh', `case "$1 $2" in
     'auth status') exit 0 ;;
     'search repos') echo '[{"name":"fixture"}]' ;;
-    'api repos/skills/fixture') echo '{"default_branch":"main"}' ;;
+    'api repos/skills/fixture') echo '{"default_branch":"main","owner":{"login":"skills"},"id":123}' ;;
     'api repos/skills/fixture/git/trees/'*) echo '{"tree":[{"type":"blob","mode":"100644","path":".devcontainer.json","sha":"fixture"}]}' ;;
     'api repos/skills/fixture/git/blobs/fixture') echo '{"content":"${Buffer.from('false').toString('base64')}"}' ;;
     *) exit 1 ;;
@@ -327,6 +376,7 @@ test('discovery, inspection, cloning and account lookups stay on github.com with
       'search repos') echo '[]' ;;
       'auth status') exit 0 ;;
       'api user') echo learner ;;
+      'api repos/not-trusted/fixture') echo '{"owner":{"login":"not-trusted"},"id":123}' ;;
       'api repos/'*) echo '{"tree":[]}' ;;
       'repo clone') mv "$FIXTURE" "$4" ;;
       'auth token') echo fixture-only ;;
@@ -352,7 +402,8 @@ test('discovery, inspection, cloning and account lookups stay on github.com with
 test('a new clone with a different GitHub host is refused before running its configuration', t => {
   const { dir, env, stub } = restrictedLauncher(t);
   env.FIXTURE = dir;
-  stub('gh', `if [ "$1 $2" = 'repo clone' ]; then
+  stub('gh', `if [ "$1" = api ]; then echo '{"owner":{"login":"not-trusted"},"id":123}'
+  elif [ "$1 $2" = 'repo clone' ]; then
     mv "$FIXTURE" "$4" && git -C "$4" remote set-url origin https://enterprise.example/not-trusted/fixture.git
   fi`);
   const result = spawnSync('/bin/bash', [launch, 'not-trusted/fixture', '--dir', path.join(env.HOME, 'clone'), '--trust', '--no-shell'],
@@ -440,7 +491,7 @@ test('both entry points exclude canonical default workspace aliases before runni
   stub('gh', `case "$1" in
     auth) exit 0 ;;
     search) echo '[]' ;;
-    api) echo '{"tree":[]}' ;;
+    api) echo '{"owner":{"login":"not-trusted"},"id":123,"tree":[]}' ;;
     *) exit 1 ;;
   esac`);
   env.PATH = [fs.realpathSync(dir), fs.realpathSync(clone), env.PATH].join(path.delimiter);
@@ -469,7 +520,7 @@ test('discovery and dry runs exclude mounted clones even with nested or missing 
     case "$1" in
       auth) exit 0 ;;
       search) echo '[]' ;;
-      api) echo '{"tree":[]}' ;;
+      api) echo '{"owner":{"login":"not-trusted"},"id":123,"tree":[]}' ;;
     esac`);
   env.PATH = [bin, alias, '.', '', env.PATH].join(path.delimiter);
   const inspect = cwd => {

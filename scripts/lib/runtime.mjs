@@ -43,9 +43,20 @@ export async function github(endpoint, useGh) {
   return response.json();
 }
 
+async function repositoryInfo(slug, useGh) {
+  // Git can retain the requested origin even when GitHub serves a transferred repository.
+  const info = await github(`repos/${slug}`, useGh);
+  const owner = info?.owner?.login;
+  if (typeof owner !== 'string' || owner.toLowerCase() !== slug.split('/')[0].toLowerCase()) {
+    throw new Error('GitHub did not confirm the requested owner. For a transferred repository, use its current owner/name and a new --dir.');
+  }
+  if (!Number.isSafeInteger(info.id) || info.id < 1) throw new Error('GitHub did not return a valid repository ID.');
+  return info;
+}
+
 export async function remoteTree(repository, useGh) {
-  let ref = repository.ref;
-  if (!ref) ref = (await github(`repos/${repository.slug}`, useGh)).default_branch;
+  const info = await repositoryInfo(repository.slug, useGh);
+  const ref = repository.ref || info.default_branch;
   const tree = await github(`repos/${repository.slug}/git/trees/${encodeURIComponent(ref)}?recursive=1`, useGh);
   if (tree.truncated) throw new Error('GitHub returned a truncated repository tree; cannot safely locate every config.');
   return tree.tree;
@@ -91,7 +102,9 @@ export async function fetchWorkspace(repository, workspace, useGh) {
   workspace = path.resolve(fs.realpathSync.native(ancestor), path.relative(ancestor, workspace));
   assertSeparateWorkspace(workspace);
   const existing = fs.existsSync(workspace);
+  let initial;
   if (!existing) {
+    initial = await repositoryInfo(repository.slug, useGh);
     fs.mkdirSync(path.dirname(workspace), { recursive: true });
     if (useGh) githubCLI(['repo', 'clone', `github.com/${repository.slug}`, workspace, '--', '--depth', '1']);
     else command('git', ['clone', '--depth', '1', `https://github.com/${repository.slug}.git`, workspace]);
@@ -108,6 +121,10 @@ export async function fetchWorkspace(repository, workspace, useGh) {
     }
   }
   workspace = fs.realpathSync.native(workspace);
+  if (!existing || checkWorkspaceIdentity(workspace, repository.slug)) {
+    const current = await repositoryInfo(repository.slug, useGh);
+    if (initial && current.id !== initial.id) throw new Error('GitHub repository changed during cloning. Choose a new --dir.');
+  }
   if (!existing) {
     // Only a clone we actually acquired can establish provenance. Never promote a reused checkout.
     const { dir, record, previous, clone } = workspaceRecord(workspace, repository.slug, true);
