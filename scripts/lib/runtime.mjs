@@ -637,7 +637,7 @@ export async function withCLIOverride(context, local, config, use) {
     const key = legacy ? 'dockerFile' : 'dockerfile';
     if (build && Object.hasOwn(build, key)) {
       // Keep the CLI on the exact FROM statements we inspect, without moving the build context.
-      const original = path.resolve(configDir, build[key].replaceAll('${localWorkspaceFolder}', workspace));
+      const original = path.resolve(configDir, build[key].replaceAll('${localWorkspaceFolder}', () => workspace));
       const text = readLauncherFile(workspace, original);
       if (text === undefined) throw new Error(`Dockerfile not found: ${original}`);
       const { content, images } = prepareDockerfile(text, build);

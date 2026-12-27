@@ -143,9 +143,11 @@ fails closed. Even with `--trust`:
   overlay options are blocked because they can name other host directories.
 - Dockerfile builds must use the workspace root as their context. For example,
   use `"context": ".."` from `.devcontainer/devcontainer.json` or
-  `"context": "${localWorkspaceFolder}"`. Without an explicit context, the
-  Dockerfile must be at the workspace root. The launcher refuses a narrower
-  context rather than silently sending more files to the engine.
+  `"context": "${localWorkspaceFolder}"`. The launcher substitutes the workspace
+  path literally, including `$$` and `$&`, in both context and Dockerfile paths.
+  Without an explicit context, the Dockerfile must be at the workspace root.
+  The launcher refuses a narrower context rather than silently sending more
+  files to the engine.
 - Duplicate mount fields, named-volume access, elevated privileges,
   unsafe/unrecognized run arguments and host-environment interpolation
   (`${localEnv:...}` and `${env:...}`) are blocked. Known privileged Features, such as

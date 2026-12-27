@@ -18,7 +18,7 @@ export function trustDecision(owner, { owners = ['skills'], consent = false, for
 
 export function withinWorkspace(source, workspace) {
   if (source.includes('${') && !source.startsWith('${localWorkspaceFolder}')) return false;
-  const expanded = source.replace('${localWorkspaceFolder}', workspace);
+  const expanded = source.replace('${localWorkspaceFolder}', () => workspace);
   if (expanded.includes('${') || !path.isAbsolute(expanded)) return false;
   const relative = path.relative(workspace, path.resolve(expanded));
   if (relative.startsWith('..') || path.isAbsolute(relative)) return false;
@@ -129,7 +129,7 @@ export function applyPolicy(config, { trusted, workspace, configDir = workspace,
     if (result.dockerComposeFile) throw new Error('Untrusted Compose configs are blocked: includes, host mounts and privileges cannot be safely validated by this launcher. Review the owner before adding it to SKILLS_TRUSTED_OWNERS.');
     if (result.build?.options?.length) throw new Error('Untrusted build.options are blocked (they can expose host paths, secrets or networks).');
     const resolve = value => typeof value === 'string' && value.length > 0 &&
-      path.resolve(configDir, value.replaceAll('${localWorkspaceFolder}', workspace));
+      path.resolve(configDir, value.replaceAll('${localWorkspaceFolder}', () => workspace));
     for (const [build, source] of [[result.build, result.build?.dockerfile], [result, result.dockerFile]]) {
       if (source === undefined && build?.context === undefined) continue;
       const dockerfile = resolve(source);

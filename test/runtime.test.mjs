@@ -818,6 +818,20 @@ test('restricted Dockerfile builds check raw base image labels before the CLI ca
   }
 });
 
+test('restricted builds use literal dollar sequences in the workspace for context and Dockerfile lookup', t => {
+  const { dir, file, env, lastOverride } = restrictedLauncher(t);
+  const workspace = path.join(env.HOME, "project $$ $& $' $`");
+  fs.writeFileSync(file, JSON.stringify({ build: {
+    context: '${localWorkspaceFolder}', dockerfile: '${localWorkspaceFolder}/Dockerfile',
+  } }));
+  fs.writeFileSync(path.join(dir, 'Dockerfile'), 'FROM scratch\n');
+  fs.renameSync(dir, workspace);
+  const result = spawnSync(launch, ['not-trusted/fixture', '--dir', workspace, '--trust', '--no-shell'],
+    { env, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(lastOverride().build.context, fs.realpathSync.native(workspace));
+});
+
 test('restricted builds keep the inspected Dockerfile and resolve stage names without folding image tags', t => {
   const { dir, file, run, env, stub } = restrictedLauncher(t, { shell: true });
   env.HOST_CREDENTIAL = 'fixture-only';
