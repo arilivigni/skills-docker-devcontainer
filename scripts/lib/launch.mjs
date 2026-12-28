@@ -190,6 +190,6 @@ async function main() {
 }
 
 main().catch(error => {
-  console.error(`Error: ${error.message}${/\b404\b|Not Found/i.test(error.message) ? notFoundHint : ''}`);
+  console.error(`Error: ${error.message}${/\b(?:HTTP|GitHub API)\s+404\b/i.test(error.message) ? notFoundHint : ''}`);
   process.exitCode = 1;
 });
