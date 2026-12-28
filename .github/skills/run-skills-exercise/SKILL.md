@@ -3,7 +3,9 @@ name: run-skills-exercise
 description: Inspect and launch a GitHub Skills repository locally with Docker or Podman, respecting owner trust and upstream configurations.
 ---
 
-1. Accept a skill name, `owner/repo`, or GitHub URL. Read `README.md` and use
+1. Accept a skill name, `owner/repo`, or GitHub URL. Starting an exercise creates the
+   learner copy `<owner>/skills-<exercise>`; prefer it for exercise work, because bare
+   names resolve to the upstream `skills/<exercise>` template. Read `README.md` and use
    `scripts/launch.sh <input> --dry-run` first. Inspect the printed image/build,
    Feature registries, host initializer, lifecycle commands, mounts, ports and privileges.
 2. Confirm the requested engine is installed and running. Follow

@@ -14,7 +14,8 @@ import { command, hostPath, githubCLI, authenticatedGh, remoteConfig, fetchWorks
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const help = `Usage: scripts/launch.sh <skill|owner/repo|GitHub URL> [flags]
-Bare names use owner "skills"; HTTPS /tree/<ref> and SSH clone URLs work.
+Bare names use owner "skills" (the upstream template); HTTPS /tree/<ref> and
+SSH clone URLs work. Your learner copy is <your-username>/skills-<exercise>.
 
   --ref <branch|tag|SHA>   Select a ref (existing workspaces are never reset)
   --dir <path>             Workspace (default: workspaces/<owner>/<repo>)
@@ -23,25 +24,30 @@ Bare names use owner "skills"; HTTPS /tree/<ref> and SSH clone URLs work.
   --trust                 Consent to restricted execution of a reviewed workspace
   --forward-token         Explicitly allow GH_TOKEN for a restricted launch
   --dry-run               GitHub API inspection only: no clone or execution
-  --override              Apply optional overrides/<repo>.json merge patch
+  --override              Apply optional overrides/<exercise>.json merge patch
   --override-file <path>  Apply an explicit local JSONC merge patch
   --no-shell              Start the container without attaching a shell
   --rebuild               Recreate with a no-cache build
   --down                  Remove this workspace's launcher-managed container(s)
   -h, --help              Show help
 
-SKILLS_TRUSTED_OWNERS=skills,arilivigni replaces the default owner allowlist.
+SKILLS_TRUSTED_OWNERS=skills,<your-username> replaces the default owner allowlist.
 Only launcher-verified clones can use owner trust. Review code before using
 --trust; it never enables host initialization, privileges or automatic token
 forwarding. Restricted launches require published Features, workspace-root
 binds and build contexts. On Windows, use Linux tools in WSL.
 Setup and engine differences: docs/container-engines.md`;
 
+let notFoundHint = '';
+
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   if (options.help) { console.log(help); return; }
   if (Number(process.versions.node.split('.')[0]) < 20) throw new Error('Node.js 20+ is required.');
   const repository = resolveInput(options.input, options.ref);
+  if (!options.input.includes('/') && /^skills-/i.test(repository.repo)) {
+    notFoundHint = `\nBare names use owner "skills". For your learner copy, include your owner: <your-username>/${repository.repo}`;
+  }
   const destination = workspacePath(options, repository);
   const existingWorkspace = fs.existsSync(destination);
   let workspace = existingWorkspace ? fs.realpathSync.native(destination) : destination;
@@ -71,13 +77,21 @@ async function main() {
   if (source.relative === undefined) { console.log(`${repository.slug}: no devcontainer config; this exercise needs no local environment.`); return; }
   let config = source.config;
   if (options.override || options.overrideFile) {
-    const file = options.overrideFile ? path.resolve(options.overrideFile) : path.join(root, 'overrides', `${repository.repo}.json`);
-    // Guard nested paths under either spelling of the workspace, not just the patch's final component.
-    const base = options.overrideFile
-      ? [destination, workspace].find(dir => file.startsWith(dir + path.sep)) ?? path.dirname(file)
-      : root;
-    const patch = readLauncherFile(base, file);
-    if (patch === undefined) throw new Error(`Override file not found: ${file}`);
+    // Learner copies are named skills-<exercise>; supplied overrides use the upstream <exercise> name.
+    const names = [...new Set([repository.repo, repository.repo.replace(/^skills-/i, '')])];
+    const candidates = options.overrideFile ? [path.resolve(options.overrideFile)]
+      : names.map(name => path.join(root, 'overrides', `${name}.json`));
+    let file;
+    let patch;
+    for (file of candidates) {
+      // Guard nested paths under either spelling of the workspace, not just the patch's final component.
+      const base = options.overrideFile
+        ? [destination, workspace].find(dir => file.startsWith(dir + path.sep)) ?? path.dirname(file)
+        : root;
+      patch = readLauncherFile(base, file);
+      if (patch !== undefined) break;
+    }
+    if (patch === undefined) throw new Error(`Override file not found: ${candidates.join(' or ')}`);
     config = mergePatch(config, parseConfigObject(patch, file));
     console.log(`Explicit local override: ${file}`);
   }
@@ -176,6 +190,6 @@ async function main() {
 }
 
 main().catch(error => {
-  console.error(`Error: ${error.message}`);
+  console.error(`Error: ${error.message}${/\b(?:HTTP|GitHub API)\s+404\b/i.test(error.message) ? notFoundHint : ''}`);
   process.exitCode = 1;
 });

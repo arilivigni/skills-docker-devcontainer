@@ -8,6 +8,23 @@ continues to use the original configuration unchanged.
 Use your learner repository when completing exercises and pushing work.
 Their Actions workflows still run on GitHub, not inside the local container.
 
+## Your learner copy
+
+Starting an exercise creates your own copy named **`skills-<exercise>`** under
+your account. For example, [`skills/agent-orchestration-build-your-ai-dream-team`](https://github.com/skills/agent-orchestration-build-your-ai-dream-team)
+becomes `github.com/<your-username>/skills-agent-orchestration-build-your-ai-dream-team`.
+Pass that copy with your owner so the container works on the repository you push to.
+Bare names such as `agentic-workflows-that-read-the-room` resolve to the upstream
+`skills/` template, which is useful for previewing an exercise before you start it.
+
+Your copy belongs to you, not `skills`, so it launches **restricted** by default.
+Review it, then add your username to the [owner allowlist](#trust-and-credentials)
+when the exercise needs privileged Features such as Docker-in-Docker:
+
+```bash
+SKILLS_TRUSTED_OWNERS=skills,your-username scripts/launch.sh your-username/skills-agentic-workflows-that-read-the-room
+```
+
 ## Quick start
 
 Install Git, Node.js 20+ with `npx`, and Bash (macOS Bash 3.2 is supported).
@@ -22,8 +39,9 @@ for macOS, Windows/WSL and Linux, licensing, resources, sockets and troubleshoot
 | [Install Docker Desktop or Linux Engine](docs/container-engines.md#option-a-docker) | [Install Podman, optionally Podman Desktop](docs/container-engines.md#option-b-podman-and-podman-desktop) |
 | Start Docker Desktop, or your Linux Docker service | On macOS/Windows, initialize a machine once, then `podman machine start`; native Linux needs no machine |
 | `docker info` | `podman info` |
-| `scripts/launch.sh agentic-workflows-that-read-the-room` | `scripts/launch.sh agentic-workflows-that-read-the-room --engine podman` |
+| `scripts/launch.sh your-username/skills-agentic-workflows-that-read-the-room` | `scripts/launch.sh your-username/skills-agentic-workflows-that-read-the-room --engine podman` |
 
+Replace `your-username` with the account that owns your [learner copy](#your-learner-copy).
 Podman is a first-class engine selection, **not a claim of verified exercise
 compatibility**. Its pilot results are listed separately below.
 
@@ -32,16 +50,17 @@ Inspect before executing:
 ```bash
 scripts/list-exercises.sh
 scripts/list-exercises.sh --devcontainer
-scripts/launch.sh agentic-workflows-that-read-the-room --dry-run
-scripts/launch.sh agentic-workflows-that-read-the-room --no-shell
+scripts/launch.sh your-username/skills-agentic-workflows-that-read-the-room --dry-run
+scripts/launch.sh your-username/skills-agentic-workflows-that-read-the-room --no-shell
 ```
 
 ## Inputs and options
 
 ```bash
-scripts/launch.sh introduction-to-github                         # defaults to skills/
+scripts/launch.sh your-username/skills-agentic-workflows-that-read-the-room     # your learner copy
+scripts/launch.sh https://github.com/your-username/skills-agentic-workflows-that-read-the-room
+scripts/launch.sh introduction-to-github                         # upstream template; defaults to skills/
 scripts/launch.sh skills/agentic-workflows-that-read-the-room
-scripts/launch.sh https://github.com/skills/agentic-workflows-that-read-the-room
 scripts/launch.sh https://github.com/skills/agentic-workflows-that-read-the-room/tree/main
 scripts/launch.sh git@github.com:skills/agentic-workflows-that-read-the-room.git
 scripts/launch.sh my-owner/my-exercise.git --ref topic/my-branch
@@ -60,7 +79,7 @@ query strings, percent-encoded refs and non-GitHub hosts are not supported.
 | `--dry-run` | Inspect through the GitHub API; no clone, generated files, engine, or upstream code execution |
 | `--trust` | Consent to restricted execution after review; does not grant owner trust |
 | `--forward-token` | Explicitly allow credentials for a restricted launch |
-| `--override` | Opt in to `overrides/<repo>.json`, regardless of owner |
+| `--override` | Opt in to `overrides/<exercise>.json`, regardless of owner; learner copies named `skills-<exercise>` use the same file |
 | `--override-file <path>` | Opt in to your own local JSONC merge patch |
 | `--no-shell` | Start without opening Bash in the container |
 | `--rebuild` | Recreate managed containers with `--remove-existing-container --build-no-cache` |
@@ -109,10 +128,11 @@ characters as escapes without changing the underlying configuration.
 **These are executable programs, not a security sandbox.** Review the repository,
 Dockerfiles, images, Features and scripts before consenting.
 
-Only `skills` is on the default owner allowlist. You can replace it:
+Only `skills` is on the default owner allowlist, so your learner copy starts
+restricted. You can replace the allowlist:
 
 ```bash
-SKILLS_TRUSTED_OWNERS=skills,arilivigni scripts/launch.sh arilivigni/my-exercise
+SKILLS_TRUSTED_OWNERS=skills,your-username scripts/launch.sh your-username/skills-agentic-workflows-that-read-the-room
 ```
 
 Owner trust applies only to a clone the launcher acquired and can still
@@ -309,8 +329,12 @@ with a base image plus Node and GitHub CLI; it is **not** the complete universal
 toolchain:
 
 ```bash
-scripts/launch.sh agent-orchestration-build-your-ai-dream-team --override
+scripts/launch.sh your-username/skills-agent-orchestration-build-your-ai-dream-team --override
+scripts/launch.sh agent-orchestration-build-your-ai-dream-team --override   # upstream template
 ```
+
+Learner copies named `skills-<exercise>` fall back to `overrides/<exercise>.json`
+when no file matches the full repository name.
 
 ## Compatibility evidence
 

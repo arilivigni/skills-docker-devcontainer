@@ -259,19 +259,21 @@ for user namespaces, mounts and port restrictions.
 
 Only run devcontainer configurations from repositories you trust: lifecycle
 commands and Features execute code, and `initializeCommand` runs on the host.
-Use your own learner copy when completing an exercise and pushing work.
+Use your own learner copy, `<your-username>/skills-<exercise>`, when completing
+an exercise and pushing work.
 
 With this project's launcher, choose either:
 
 ```bash
-scripts/launch.sh agentic-workflows-that-read-the-room --no-shell
-scripts/launch.sh agentic-workflows-that-read-the-room --engine podman --no-shell
+scripts/launch.sh your-username/skills-agentic-workflows-that-read-the-room --no-shell
+scripts/launch.sh your-username/skills-agentic-workflows-that-read-the-room --engine podman --no-shell
 ```
 
 `--engine podman` maps to `--docker-path podman`. The launcher checks the engine
 first and supplies local port/environment adaptation without editing upstream
-files. Consult the [trust model](../README.md#trust-and-credentials) before
-launching another owner's repository.
+files. Your learner copy isn't on the default owner allowlist; consult the
+[trust model](../README.md#trust-and-credentials) before launching it or
+another owner's repository.
 
 From the root of an already-cloned exercise, the reference Dev Containers CLI
 can select the engine explicitly. Choose **one** pair of commands:

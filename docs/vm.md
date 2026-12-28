@@ -252,9 +252,10 @@ To run a Skills exercise in the guest, clone this repository there and install a
 [Node.js LTS release](https://nodejs.org/en/download) for Linux with npm and `npx`. The launcher
 requires Node.js 20 or newer; Ubuntu 24.04's `nodejs` package supplies Node.js 18.
 Run `node --version` and `npx --version` in the terminal you'll use for the launcher.
-Then use [`scripts/launch.sh`](../scripts/launch.sh) with the engine you installed:
-`scripts/launch.sh <skill>` with `--with-docker` (Docker is the default), or
-`scripts/launch.sh <skill> --engine podman` with `--with-podman` (check `podman --version`
+Then use [`scripts/launch.sh`](../scripts/launch.sh) with your learner copy,
+`<your-username>/skills-<exercise>`, and the engine you installed:
+`scripts/launch.sh <your-username>/skills-<exercise>` with `--with-docker` (Docker is the default), or
+`scripts/launch.sh <your-username>/skills-<exercise> --engine podman` with `--with-podman` (check `podman --version`
 reports 5 or newer first; in a manual guest, follow the
 [Podman Linux guidance](container-engines.md#option-b-podman-and-podman-desktop) if your
 distribution packages an older version). The launcher applies its
