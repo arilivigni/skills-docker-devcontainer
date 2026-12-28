@@ -1,0 +1,10 @@
+{
+  // Deliberately synthetic: no upstream exercise snapshot.
+  "image": "example.invalid/base:latest",
+  "build": { "dockerfile": "../Dockerfile", },
+  "features": { "ghcr.io/devcontainers/features/node:1": {}, },
+  "forwardPorts": [3000, "localhost:8080",],
+  "portsAttributes": { "3000": { "requireLocalPort": true, }, },
+  "postCreateCommand": "echo 'https://example.org/a//b /* literal */ ,}'",
+  "customizations": { "vscode": { "settings": { "example": true, }, }, },
+}
