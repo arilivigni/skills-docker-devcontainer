@@ -379,6 +379,32 @@ test('an explicit override reads a regular external JSONC patch but never a miss
   assert.match(apply(path.join(nested, 'patch.json')).stderr, /redirected/i);
 });
 
+test('a learner copy named skills-<exercise> falls back to the supplied exercise override', t => {
+  const { env, stub } = restrictedLauncher(t);
+  const slug = 'learner/skills-agent-orchestration-build-your-ai-dream-team';
+  stub('gh', `case "$1 $2" in
+    'auth status') exit 0 ;;
+    'api repos/${slug}') echo '{"default_branch":"main","owner":{"login":"learner"},"id":123}' ;;
+    'api repos/${slug}/git/trees/'*) echo '{"tree":[{"type":"blob","mode":"100644","path":".devcontainer.json","sha":"fixture"}]}' ;;
+    'api repos/${slug}/git/blobs/fixture') echo '{"content":"${Buffer.from('{"image":"example.invalid/universal"}').toString('base64')}"}' ;;
+    *) exit 1 ;;
+  esac`);
+  const result = spawnSync(launch, [slug, '--dry-run', '--override'], { env, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Explicit local override: .*overrides\/agent-orchestration-build-your-ai-dream-team\.json/);
+  assert.match(result.stdout, /Image: "mcr\.microsoft\.com\/devcontainers\/base:jammy"/);
+});
+
+test('a missing bare skills-<exercise> name suggests including the learner copy owner', t => {
+  const { env, stub } = restrictedLauncher(t);
+  stub('gh', `case "$1" in auth) exit 0 ;; *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;; esac`);
+  const run = input => spawnSync(launch, [input, '--dry-run'], { env, encoding: 'utf8' });
+  const bare = run('skills-fixture');
+  assert.equal(bare.status, 1);
+  assert.match(bare.stderr, /HTTP 404[\s\S]*<your-username>\/skills-fixture/);
+  assert.doesNotMatch(run('skills/skills-fixture').stderr, /your-username/);
+});
+
 test('a selected config must be an object even when applying a local override', t => {
   const { file, run, env } = restrictedLauncher(t);
   const patch = path.join(env.HOME, 'patch.json');
